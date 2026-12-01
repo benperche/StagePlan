@@ -1,7 +1,7 @@
 import './style.css'
 import { makeDefaultConfig, makeRow, makeInstrument, History, cloneConfig, DEFAULT_CHAIR_COLOR } from './state'
 import { Renderer, type HoverPreview } from './renderer'
-import { sizeOptionsFor } from './instrument-glyphs'
+import { sizeOptionsFor, drumCount, drumCountRange } from './instrument-glyphs'
 import {
   PRESETS, buildPreset, parseOrchestraNotation, describeComposition,
   type Preset,
@@ -428,7 +428,7 @@ import {
   instrumentPickerList, labelList, instrumentPickerStatus,
   showTallyBtn, tallyOverlay, tallyBody, tallyTotal, tallyMinimizeBtn, tallyCloseBtn,
   addInstrumentButtons, inspector, inspectorType, inspectorLabel,
-  inspectorCountLabel, inspectorCount, inspectorSizeOptions, inspectorRotateLeft, inspectorRotateRight,
+  inspectorCountLabel, inspectorCountText, inspectorCount, inspectorSizeOptions, inspectorRotateLeft, inspectorRotateRight,
   inspectorDelete, inspectorMicOptions, inspectorMicStand, inspectorMicWireless,
   inspectorTimpaniOptions, inspectorTimpaniStool,
   setupIntroHint, dismissIntroHintBtn,
@@ -1661,13 +1661,19 @@ function renderInspector() {
   inspectorLabel.value = inst.label ?? ''
   inspectorLabel.placeholder = INSTRUMENT_LABEL[inst.type]
 
+  const drums = drumCountRange(inst.type)
+  inspectorCountLabel.style.display = drums ? '' : 'none'
+  if (drums) {
+    inspectorCountText.textContent = `Drums (${drums.min}–${drums.max})`
+    inspectorCount.min = String(drums.min)
+    inspectorCount.max = String(drums.max)
+    inspectorCount.value = String(drumCount(inst))
+  }
+
   if (inst.type === 'timpani') {
-    inspectorCountLabel.style.display = ''
-    inspectorCount.value = String(inst.count ?? 4)
     inspectorTimpaniOptions.style.display = ''
     inspectorTimpaniStool.checked = inst.stool === true
   } else {
-    inspectorCountLabel.style.display = 'none'
     inspectorTimpaniOptions.style.display = 'none'
   }
 
@@ -4085,13 +4091,21 @@ function bindEvents() {
   })
   inspectorLabel.addEventListener('focus', () => { history.push(config) })
 
-  // Inspector — timpani drum count
+  // Inspector — number of drums (timpani, congas)
   inspectorCount.addEventListener('input', () => {
     const inst = config.instruments.find(i => i.id === selectedInstrumentId)
-    if (!inst || inst.type !== 'timpani') return
+    // Blank = cleared, about to type a new number.
+    if (!inst || !drumCountRange(inst.type) || inspectorCount.value === '') return
+    const count = drumCount({ type: inst.type, count: Number(inspectorCount.value) })
+    if (count === drumCount(inst)) return
     history.push(config)
-    inst.count = Math.max(2, Math.min(6, Number(inspectorCount.value) || 4))
+    inst.count = count
     renderChart()
+  })
+  // When done, show what's actually drawn (the box may be blank or out of range).
+  inspectorCount.addEventListener('change', () => {
+    const inst = config.instruments.find(i => i.id === selectedInstrumentId)
+    if (inst && drumCountRange(inst.type)) inspectorCount.value = String(drumCount(inst))
   })
 
   // Inspector — timpani player stool toggle

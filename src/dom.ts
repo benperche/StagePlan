@@ -124,6 +124,7 @@ export const inspector = document.getElementById('instrument-inspector') as HTML
 export const inspectorType = document.getElementById('inspector-type') as HTMLElement
 export const inspectorLabel = document.getElementById('inspector-label') as HTMLInputElement
 export const inspectorCountLabel = document.getElementById('inspector-count-label') as HTMLElement
+export const inspectorCountText = document.getElementById('inspector-count-text') as HTMLElement
 export const inspectorCount = document.getElementById('inspector-count') as HTMLInputElement
 export const inspectorTimpaniOptions = document.getElementById('inspector-timpani-options') as HTMLElement
 export const inspectorTimpaniStool = document.getElementById('inspector-timpani-stool') as HTMLInputElement

@@ -104,7 +104,7 @@ export interface FixedInstrument {
   angle: number
   distance: number
   rotation: number    // local rotation in radians (0 = default orientation)
-  count?: number      // timpani: 2-6 drums (default 4)
+  count?: number      // timpani / congas: number of drums (see drumCountRange)
   // Timpani-only: when true, a player stool is drawn at the centre of the
   // timpani arc and counted in the chart's stool total.
   stool?: boolean

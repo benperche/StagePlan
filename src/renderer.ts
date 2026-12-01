@@ -8,7 +8,7 @@ import { countSeating } from './seating-totals'
 import {
   drawDrumkit, drawPiano, drawAmp, drawTimpani, drawMallet, drawHarp,
   drawMicrophone, drawGong, drawSuspendedCymbal, drawSnareDrum, drawBassDrum, drawTrapTable,
-  drawBongos, drawCongas,
+  drawBongos, drawCongas, drumCount,
   drawSingleChair, drawSingleStand, drawStool, drawGenericRect,
   glyphHandlesOwnSize,
 } from './instrument-glyphs'
@@ -1592,7 +1592,7 @@ export class Renderer {
       case 'bass-drum':  return drawBassDrum(ctx)
       case 'trap-table': return drawTrapTable(ctx, instrumentScale(inst))
       case 'bongos':     return drawBongos(ctx)
-      case 'congas':     return drawCongas(ctx)
+      case 'congas':     return drawCongas(ctx, inst)
       case 'chair':      return drawSingleChair(ctx)
       case 'stand':      return drawSingleStand(ctx)
       case 'stool':      return drawStool(ctx)
@@ -1745,7 +1745,7 @@ export class Renderer {
       case 'piano':      return 'Piano'
       case 'guitar-amp': return 'Gtr'
       case 'bass-amp':   return 'Bass'
-      case 'timpani':    return `Timpani (${inst.count ?? 4})`
+      case 'timpani':    return `Timpani (${drumCount(inst)})`
       case 'mallet':     return 'Mallets'
       case 'harp':       return 'Harp'
       case 'microphone': return 'Mic'
@@ -1755,7 +1755,7 @@ export class Renderer {
       case 'bass-drum':  return 'Bass Drum'
       case 'trap-table': return 'Traps'
       case 'bongos':     return 'Bongos'
-      case 'congas':     return 'Congas'
+      case 'congas':     return drumCount(inst) === 1 ? 'Conga' : 'Congas'
       // Single chair / single stand default to no label — they're often
       // used as decorations rather than annotated items. Users can still
       // type a label in the inspector if they want one.

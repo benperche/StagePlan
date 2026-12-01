@@ -1,4 +1,5 @@
 import type { ChartConfig, Row, Chair, FixedInstrument, InstrumentType } from './types'
+import { drumCountRange } from './instrument-glyphs'
 import { RISER_STEP_HEIGHT_DEFAULT } from './section-layout'
 
 export const DEFAULT_CHAIR_COLOR = '#e8e8e8'
@@ -113,6 +114,7 @@ export function makeInstrument(
   // Tiny stagger so each new add is visible rather than stacked exactly.
   const stagger = (existing % 4) * 14
   const smart = INSERT_DEFAULTS[type]
+  const drums = drumCountRange(type)
   if (smart) {
     return {
       id: crypto.randomUUID(),
@@ -120,7 +122,7 @@ export function makeInstrument(
       angle: smart.angle,
       distance: backRadius + smart.pad + stagger,
       rotation: smart.rotation ?? 0,
-      ...(type === 'timpani' ? { count: 4 } : {}),
+      ...(drums ? { count: drums.default } : {}),
     }
   }
   return {

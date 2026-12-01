@@ -44,6 +44,26 @@ export function glyphHandlesOwnSize(type: InstrumentType): boolean {
   return type === 'mallet' || type === 'trap-table'
 }
 
+// ---------------------------------------------------------------------------
+// Drum counts
+// ---------------------------------------------------------------------------
+// Instruments drawn as a set of drums, and how many they can have. The glyphs,
+// labels, inspector and new-instrument defaults all read it from here.
+export interface DrumCountRange { min: number; max: number; default: number }
+
+export function drumCountRange(type: InstrumentType): DrumCountRange | null {
+  if (type === 'timpani') return { min: 2, max: 6, default: 4 }
+  if (type === 'congas') return { min: 1, max: 4, default: 2 }
+  return null
+}
+
+// How many drums to draw: a whole number in range. (0 for other instruments.)
+export function drumCount(inst: Pick<FixedInstrument, 'type' | 'count'>): number {
+  const range = drumCountRange(inst.type)
+  if (!range) return 0
+  return Math.max(range.min, Math.min(range.max, Math.round(inst.count ?? range.default)))
+}
+
 /**
  * Each glyph is drawn centred at (0, 0) in the canvas's current (already
  * translated and possibly rotated) frame, and returns its half-width /
@@ -216,7 +236,7 @@ export function drawAmp(ctx: CanvasRenderingContext2D, w: number, h: number): Gl
 // curvature stays visible at any count; the radius scales with N.
 // ---------------------------------------------------------------------------
 export function drawTimpani(ctx: CanvasRenderingContext2D, inst: FixedInstrument): GlyphResult {
-  const count = Math.max(2, Math.min(6, inst.count ?? 4))
+  const count = drumCount(inst)
   const drumR = 18
   const chord = drumR * 2 + 1                      // touching with a 1px hair of gap
   // Wrap the cluster tighter as drums are added — more drums curl further
@@ -582,8 +602,8 @@ export function drawBassDrum(ctx: CanvasRenderingContext2D): GlyphResult {
 }
 
 // ---------------------------------------------------------------------------
-// Bongos and congas — hand-drum pairs from above, sized against the snare. The
-// smaller drum is at local +x: at rotation 0 the player faces the conductor
+// Bongos and congas — hand drums from above, sized against the snare. The
+// smallest drum is at local +x: at rotation 0 the player faces the conductor
 // (+y), so that's their left, the usual right-handed setup. It means neither
 // is orientation-neutral (see keepUpright).
 // ---------------------------------------------------------------------------
@@ -612,29 +632,59 @@ export function drawBongos(ctx: CanvasRenderingContext2D): GlyphResult {
 
 // Separate and larger: open white heads (unlike the solid timpani), with tuning
 // lugs standing out around each rim.
-export function drawCongas(ctx: CanvasRenderingContext2D): GlyphResult {
-  const big = 17, small = 15, lug = 3, gap = 1
-  const hw = (big * 2 + small * 2 + lug * 4 + gap) / 2
-  const drum = (x: number, r: number) => {
+//
+// Radii for a set of each size, from the player's right (largest) to left: the
+// usual conga, then + tumba, + quinto, + super tumba.
+const CONGA_SETS: Record<number, number[]> = {
+  1: [15],
+  2: [17, 15],
+  3: [17, 15, 14],
+  4: [18, 17, 15, 14],
+}
+
+export function drawCongas(ctx: CanvasRenderingContext2D, inst: FixedInstrument): GlyphResult {
+  const radii = CONGA_SETS[drumCount(inst)]
+  const lug = 3, gap = 1
+  // Three or more curve around the player, who's behind them (-y); neighbours
+  // sit lug to lug on a circle around them. A pair on that circle is level.
+  const reach = 62
+  const angles = [0]
+  for (let i = 1; i < radii.length; i++) {
+    const apart = radii[i - 1] + radii[i] + lug * 2 + gap
+    angles.push(angles[i - 1] + 2 * Math.asin(apart / (2 * reach)))
+  }
+  const mid = angles[angles.length - 1] / 2
+  const drums = radii.map((radius, i) => ({
+    radius, x: reach * Math.sin(angles[i] - mid), y: reach * Math.cos(angles[i] - mid),
+  }))
+
+  // Centre the set's bounding box on (0, 0).
+  const left = Math.min(...drums.map(d => d.x - d.radius - lug))
+  const right = Math.max(...drums.map(d => d.x + d.radius + lug))
+  const top = Math.min(...drums.map(d => d.y - d.radius - lug))
+  const bottom = Math.max(...drums.map(d => d.y + d.radius + lug))
+  const hw = (right - left) / 2, hh = (bottom - top) / 2
+
+  for (const d of drums) {
+    ctx.save()
+    ctx.translate(d.x - (left + right) / 2, d.y - (top + bottom) / 2)
     ctx.fillStyle = '#1a1a1a'
     for (let i = 0; i < 6; i++) {
       ctx.save()
-      ctx.translate(x, 0)
       ctx.rotate(Math.PI / 6 + (i * Math.PI) / 3)
-      ctx.fillRect(r - 1, -2, lug + 1, 4)
+      ctx.fillRect(d.radius - 1, -2, lug + 1, 4)
       ctx.restore()
     }
     ctx.beginPath()
-    ctx.arc(x, 0, r, 0, Math.PI * 2)
+    ctx.arc(0, 0, d.radius, 0, Math.PI * 2)
     ctx.fill()
     ctx.fillStyle = '#fff'
     ctx.beginPath()
-    ctx.arc(x, 0, r - 3.5, 0, Math.PI * 2)
+    ctx.arc(0, 0, d.radius - 3.5, 0, Math.PI * 2)
     ctx.fill()
+    ctx.restore()
   }
-  drum(-hw + lug + big, big)
-  drum(hw - lug - small, small)
-  return { hw, hh: big + lug, labelInside: false }
+  return { hw, hh, labelInside: false, ...(drums.length === 1 ? { radius: hw } : {}) }
 }
 
 // ---------------------------------------------------------------------------
