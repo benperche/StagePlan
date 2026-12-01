@@ -1668,6 +1668,24 @@ export class Renderer {
 
       ctx.restore()
 
+      // How far from the centre an attached music stand sits. Sized so it's
+      // just outside the glyph in the direction it's drawn (toward the
+      // conductor, regardless of the glyph's own rotation) — for a box that's
+      // the extent of the rotated bounding box that way (so a square's corner
+      // on the diagonal doesn't poke through), and for a circular glyph it's
+      // the disc radius. null = no stand.
+      let standDist: number | null = null
+      if (inst.hasStand) {
+        let reach: number
+        if (radius != null) {
+          reach = radius
+        } else {
+          const a = Math.atan2(oy - cy, ox - cx) - worldRotation
+          reach = hw * Math.abs(Math.cos(a)) + hh * Math.abs(Math.sin(a))
+        }
+        standDist = reach + STAND_GAP + STAND_SIZE
+      }
+
       // 2) Draw the label OUTSIDE the rotation so it stays horizontal
       const text = this.instrumentLabel(inst)
       if (labelInside) {
@@ -1680,33 +1698,25 @@ export class Renderer {
         ctx.fillText(text, cx + (labelOffset?.x ?? 0), cy + (labelOffset?.y ?? 0))
         ctx.restore()
       } else {
-        // Below the rotated bounding box's lowest point
+        // Below the rotated bounding box's lowest point — or above its highest
+        // if an attached stand would be drawn over the text down there (the
+        // usual case for anything behind the band). Stands off to the side,
+        // or above on a flipped chart, leave the label where it is.
         const drop = Math.abs(hw * Math.sin(worldRotation)) + Math.abs(hh * Math.cos(worldRotation))
         ctx.save()
         ctx.fillStyle = '#222'
         ctx.font = 'bold 11px sans-serif'
         ctx.textAlign = 'center'
-        ctx.textBaseline = 'top'
-        ctx.fillText(text, cx, cy + drop + 4)
+        const above = standDist !== null && this.standHitsLabel(
+          cx, cy, ox, oy, standDist, ctx.measureText(text).width / 2, cy + drop + 4)
+        ctx.textBaseline = above ? 'bottom' : 'top'
+        ctx.fillText(text, cx, above ? cy - drop - 4 : cy + drop + 4)
         ctx.restore()
       }
 
-      // 3) Optional music stand attached to this instrument — drawn
-      // between the instrument body and the conductor regardless of
-      // the glyph's own rotation. Sized so it sits just outside the glyph in
-      // the direction it's drawn — for a box that's the extent of the rotated
-      // bounding box toward the conductor (so a square's corner on the diagonal
-      // doesn't poke through), and for a circular glyph it's the disc radius.
-      if (inst.hasStand) {
-        let reach: number
-        if (radius != null) {
-          reach = radius
-        } else {
-          const a = Math.atan2(oy - cy, ox - cx) - worldRotation
-          reach = hw * Math.abs(Math.cos(a)) + hh * Math.abs(Math.sin(a))
-        }
-        this.drawStandX(ctx, cx, cy, ox, oy, reach + STAND_GAP + STAND_SIZE)
-      }
+      // 3) Optional music stand attached to this instrument, between its body
+      // and the conductor.
+      if (standDist !== null) this.drawStandX(ctx, cx, cy, ox, oy, standDist)
 
       // 4) Selection adornments (only on a lone selected instrument)
       if (isSelected && this.selectedInstrumentIds.size === 1) {
@@ -1988,9 +1998,11 @@ export class Renderer {
         if (chair.standAfter && row.chairs[i + 1]?.enabled) totalStands++
       })
     }
-    // Timpani players sit on a stool too — include them in the stool total.
+    // Fixed instruments bring gear of their own: a timpanist's stool, and any
+    // music stand attached to the instrument.
     for (const inst of config.instruments ?? []) {
       if (inst.type === 'timpani' && inst.stool) totalStools++
+      if (inst.hasStand) totalStands++
     }
     if (config.rows.length > 1) {
       const plural = (n: number, word: string) => `${n} ${word}${n !== 1 ? 's' : ''}`
@@ -2324,6 +2336,24 @@ export class Renderer {
       if (dx * dx + dy * dy <= t.radius * t.radius) return t
     }
     return null
+  }
+
+  // Whether an instrument's stand × (drawn `dist` from its centre, toward the
+  // conductor) would touch its label: one 11px line centred on cx, with its
+  // top at labelTop. The × is treated as a circle, since it turns to face the
+  // conductor.
+  private standHitsLabel(
+    cx: number, cy: number,
+    condX: number, condY: number,
+    dist: number, labelHalfW: number, labelTop: number,
+  ): boolean {
+    const len = Math.hypot(condX - cx, condY - cy)
+    if (len === 0) return false   // drawStandX draws nothing here either
+    const sx = cx + (condX - cx) / len * dist
+    const sy = cy + (condY - cy) / len * dist
+    const dx = Math.max(0, Math.abs(sx - cx) - labelHalfW)
+    const dy = Math.max(0, labelTop - sy, sy - (labelTop + 11))
+    return Math.hypot(dx, dy) < STAND_SIZE * Math.SQRT2 + 2
   }
 
   private drawStandX(
