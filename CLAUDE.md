@@ -11,7 +11,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 `npm test` (Vitest) runs a unit-test suite in `tests/` covering the pure
 modules (`section-layout.ts`, `presets.ts`, `serializer.ts`, `snap.ts`,
-`state.ts`'s `History`); there's no
+`seating-totals.ts`, `state.ts`'s `History`); there's no
 DOM/renderer test coverage and no linter configured. For anything touching
 rendering, "verification" still means running the dev server and checking
 behaviour in the browser. The app is deployed to GitHub Pages
@@ -62,6 +62,8 @@ work. The big picture:
   of the DOM/sidebar.** Holds the cached background `Image`.
 - **`src/snap.ts`** — pure snapping geometry for instrument drags (lines,
   mirror lines, arcs → snapped point + guides).
+- **`src/seating-totals.ts`** — pure chair/stool/stand counts for the seating
+  summary (rows + fixed instruments).
 - **`src/instrument-glyphs.ts`** — stateless draw functions for each fixed
   instrument glyph; each draws at (0,0) and returns its bounding box.
 - **`src/presets.ts`** — preset library + Boosey & Hawkes notation parser
@@ -112,8 +114,9 @@ pinned to top, controls scroll underneath, sticky `.tab-bar`).
 
 ## Conventions
 
-- Commit messages must end with:
-  `Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>`
+- Commit messages must end with a co-author line crediting the model actually
+  doing the work, e.g.
+  `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`
 - **Commit and push after every change**, once verified. This is the default expected workflow — do not wait to be asked.
 - Keep `CODEREF.md` updated when architecture changes — it's the detailed
   reference future work depends on.
