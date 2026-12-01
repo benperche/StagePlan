@@ -4,6 +4,7 @@ import type {
   LayoutHandleHit, RowGeometry, DropPointHit,
 } from './types'
 import type { SnapGuide } from './snap'
+import { countSeating } from './seating-totals'
 import {
   drawDrumkit, drawPiano, drawAmp, drawTimpani, drawMallet, drawHarp,
   drawMicrophone, drawGong, drawSuspendedCymbal, drawSnareDrum, drawBassDrum, drawTrapTable,
@@ -1983,38 +1984,20 @@ export class Renderer {
       return `${label}: ${count} chair${count !== 1 ? 's' : ''}`
     })
 
-    let totalChairs = 0
-    let totalStools = 0
-    let totalStanding = 0
-    let totalStands = 0
-    for (const row of config.rows) {
-      row.chairs.forEach((chair, i) => {
-        if (!chair.enabled) return
-        if (chair.noSeat) totalStanding++
-        else if (chair.isStool) totalStools++
-        else totalChairs++
-        if (chair.hasStand) totalStands++
-        // Only count a desk stand that's actually drawn (next seat filled).
-        if (chair.standAfter && row.chairs[i + 1]?.enabled) totalStands++
-      })
-    }
-    // Fixed instruments bring gear of their own: a timpanist's stool, and any
-    // music stand attached to the instrument.
-    for (const inst of config.instruments ?? []) {
-      if (inst.type === 'timpani' && inst.stool) totalStools++
-      if (inst.hasStand) totalStands++
-    }
-    if (config.rows.length > 1) {
+    const totals = countSeating(config)
+    // With a single row the total would just repeat its line — unless fixed
+    // instruments add to it, since they aren't part of any row's count.
+    if (config.rows.length > 1 || totals.hasExtras) {
       const plural = (n: number, word: string) => `${n} ${word}${n !== 1 ? 's' : ''}`
       const parts: string[] = []
       // Always show a chair count unless the chart is purely stools/standing.
-      if (totalChairs > 0 || (totalStools === 0 && totalStanding === 0)) parts.push(plural(totalChairs, 'chair'))
-      if (totalStools > 0) parts.push(plural(totalStools, 'stool'))
-      if (totalStanding > 0) parts.push(`${totalStanding} standing`)
-      if (totalStands > 0) parts.push(plural(totalStands, 'stand'))
+      if (totals.chairs > 0 || (totals.stools === 0 && totals.standing === 0)) parts.push(plural(totals.chairs, 'chair'))
+      if (totals.stools > 0) parts.push(plural(totals.stools, 'stool'))
+      if (totals.standing > 0) parts.push(`${totals.standing} standing`)
+      if (totals.stands > 0) parts.push(plural(totals.stands, 'stand'))
       lines.push(`Total: ${parts.join(' · ')}`)
     }
-    if (totalStands > 0) lines.push('× = music stand')
+    if (totals.stands > 0) lines.push('× = music stand')
     // Riser tier heights used to be drawn on the diagram itself, next to each
     // platform — but on a busy chart that text often landed under a chair.
     // One summary line down here reads cleanly regardless of layout.
