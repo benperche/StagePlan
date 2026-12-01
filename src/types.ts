@@ -88,6 +88,8 @@ export type InstrumentType =
   | 'snare'
   | 'bass-drum'
   | 'trap-table'
+  | 'bongos'
+  | 'congas'
   | 'chair'
   | 'stand'
   | 'stool'

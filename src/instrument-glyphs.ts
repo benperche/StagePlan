@@ -582,6 +582,62 @@ export function drawBassDrum(ctx: CanvasRenderingContext2D): GlyphResult {
 }
 
 // ---------------------------------------------------------------------------
+// Bongos and congas — hand-drum pairs from above, sized against the snare. The
+// smaller drum is at local +x: at rotation 0 the player faces the conductor
+// (+y), so that's their left, the usual right-handed setup. It means neither
+// is orientation-neutral (see keepUpright).
+// ---------------------------------------------------------------------------
+
+// Joined by a block between the shells, which is what makes them one unit.
+// Solid with a thin ring, like the snare: with open white heads, two small
+// joined circles read as a pair of glasses.
+export function drawBongos(ctx: CanvasRenderingContext2D): GlyphResult {
+  const big = 12, small = 10, gap = 3
+  const hw = (big * 2 + gap + small * 2) / 2
+  const bigX = -hw + big, smallX = hw - small
+  ctx.fillStyle = '#1a1a1a'
+  ctx.fillRect(bigX, -6, smallX - bigX, 12)
+  ctx.strokeStyle = '#fff'
+  ctx.lineWidth = 1.2
+  for (const [x, r] of [[bigX, big], [smallX, small]]) {
+    ctx.beginPath()
+    ctx.arc(x, 0, r, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.beginPath()
+    ctx.arc(x, 0, r - 2.5, 0, Math.PI * 2)
+    ctx.stroke()
+  }
+  return { hw, hh: big, labelInside: false }
+}
+
+// Separate and larger: open white heads (unlike the solid timpani), with tuning
+// lugs standing out around each rim.
+export function drawCongas(ctx: CanvasRenderingContext2D): GlyphResult {
+  const big = 17, small = 15, lug = 3, gap = 1
+  const hw = (big * 2 + small * 2 + lug * 4 + gap) / 2
+  const drum = (x: number, r: number) => {
+    ctx.fillStyle = '#1a1a1a'
+    for (let i = 0; i < 6; i++) {
+      ctx.save()
+      ctx.translate(x, 0)
+      ctx.rotate(Math.PI / 6 + (i * Math.PI) / 3)
+      ctx.fillRect(r - 1, -2, lug + 1, 4)
+      ctx.restore()
+    }
+    ctx.beginPath()
+    ctx.arc(x, 0, r, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = '#fff'
+    ctx.beginPath()
+    ctx.arc(x, 0, r - 3.5, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  drum(-hw + lug + big, big)
+  drum(hw - lug - small, small)
+  return { hw, hh: big + lug, labelInside: false }
+}
+
+// ---------------------------------------------------------------------------
 // Traps table — the small side table a percussionist lays sticks, triangles and
 // tambourines on. A plain black rectangle, deliberately smaller than the
 // generic rectangle so the two don't get mistaken for each other.

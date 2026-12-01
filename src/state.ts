@@ -87,6 +87,10 @@ const INSERT_DEFAULTS: Partial<Record<InstrumentType, { angle: number; pad: numb
   // marimba) and given a small pad so it sits forward of the back line, which
   // is where a traps table actually stands — within the player's reach.
   'trap-table': { angle: -1.72, pad: 88 },
+  // Congas fit between the bass drum and the kit. Bongos go behind the gap
+  // between the snare and mallets, which is too narrow to take them.
+  congas:   { angle: -1.32, pad: 128 },
+  bongos:   { angle: -2.02, pad: 168 },
   square:   { angle: -1.40, pad: 100 },
   rectangle: { angle: -1.40, pad: 100 },
   // Rhythm section flanks the band on the left (as in the Big Band preset);

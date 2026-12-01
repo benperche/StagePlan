@@ -264,6 +264,7 @@ const INSTRUMENT_GROUPS: Array<{ name: string; items: string[] }> = [
   ] },
   { name: 'Percussion', items: [
     'Timpani', 'Drums', 'Snare Drum', 'Bass Drum', 'Cymbals', 'Tambourine',
+    'Bongos', 'Congas',
     'Glockenspiel', 'Xylophone', 'Vibraphone', 'Marimba', 'Mallets',
     'Percussion', 'Auxiliary',
   ] },
@@ -1640,6 +1641,8 @@ const INSTRUMENT_LABEL: Record<InstrumentType, string> = {
   'snare': 'Snare Drum',
   'bass-drum': 'Bass Drum',
   'trap-table': 'Traps Table',
+  'bongos': 'Bongos',
+  'congas': 'Congas',
   'chair': 'Chair',
   'stand': 'Music Stand',
   'stool': 'Stool',

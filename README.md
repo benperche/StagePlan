@@ -40,7 +40,7 @@ A single **Edit chairs** toolset — pick what a click does, then click chairs o
 - **Numbers & labels** — toggle seat numbers (optionally restarting per row) and row labels.
 
 ### Fixed instruments
-Drop in and freely position larger items: **grand piano, harp, guitar amp, bass amp, timpani** (2–6 drums), **mallets** (glock/xylo/vibes/marimba), **drum kit, gong** (on a square stand), **microphone** (on a stand or handheld, wired or wireless), **single chair, music stand, bass stool**, and generic **square / rectangle** placeholders for anything else. Select to drag, rotate, rename, or delete — in both the Edit and Layout tabs.
+Drop in and freely position larger items: **grand piano, harp, guitar amp, bass amp, timpani** (2–6 drums), **mallets** (glock/xylo/vibes/marimba), **drum kit, bongos, congas, gong** (on a square stand), **microphone** (on a stand or handheld, wired or wireless), **single chair, music stand, bass stool**, and generic **square / rectangle** placeholders for anything else. Select to drag, rotate, rename, or delete — in both the Edit and Layout tabs.
 
 ### Layout fine-tuning
 The **Layout** tab turns the chart into a direct-manipulation canvas (arc guides switch on automatically):

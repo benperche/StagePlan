@@ -12,8 +12,8 @@ describe('makeInstrument', () => {
       expect(inst.distance).toBe(110)
     })
 
-  it('places back-line instruments behind the back row', () => {
-    const inst = makeInstrument('timpani', 0, 270)
+  it.each(['timpani', 'bongos', 'congas'] as const)('places %s behind the back row', type => {
+    const inst = makeInstrument(type, 0, 270)
     expect(Math.sin(inst.angle)).toBeLessThan(0)
     expect(inst.distance).toBeGreaterThan(270)
   })
