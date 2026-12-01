@@ -1,7 +1,7 @@
 import './style.css'
 import { makeDefaultConfig, makeRow, makeInstrument, History, cloneConfig, DEFAULT_CHAIR_COLOR } from './state'
 import { Renderer, type HoverPreview } from './renderer'
-import { sizeOptionsFor, drumCount, drumCountRange } from './instrument-glyphs'
+import { sizeOptionsFor, drumCount, drumCountRange, isSeat } from './instrument-glyphs'
 import {
   PRESETS, buildPreset, parseOrchestraNotation, describeComposition,
   type Preset,
@@ -142,6 +142,8 @@ let marqueeState: {
 // Set when a marquee with the free-type Label tool opens the floating input in
 // bulk mode: committing writes the value to every listed chair at once.
 let bulkLabelTargets: { rowIndex: number; chairIndex: number }[] | null = null
+// …and the single chairs / stools (instrument ids) that were in the box too.
+let bulkLabelSeats: string[] = []
 // When labelling via a marquee, replace existing labels (true) or fill only
 // blanks (false). Toggled by the floating #drag-overwrite button.
 let overwriteLabels = false
@@ -1165,6 +1167,9 @@ function renderTally() {
       counts.set(chair.label, (counts.get(chair.label) ?? 0) + 1)
     }
   }
+  for (const seat of singleSeats()) {
+    if (seat.label) counts.set(seat.label, (counts.get(seat.label) ?? 0) + 1)
+  }
 
   // Bucket each label by section
   type TallyEntry = { label: string; count: number; baseOrder: number }
@@ -1775,7 +1780,7 @@ function renderInspector() {
   inspector.style.display = 'block'
   inspectorType.textContent = INSTRUMENT_LABEL[inst.type]
   inspectorLabel.value = inst.label ?? ''
-  inspectorLabel.placeholder = INSTRUMENT_LABEL[inst.type]
+  inspectorLabel.placeholder = defaultLabelHint(inst.type)
 
   const drums = drumCountRange(inst.type)
   inspectorCountLabel.style.display = drums ? '' : 'none'
@@ -2440,7 +2445,13 @@ function openInstrumentLabelEditor(id: string) {
   editingChair = null
   editingConductor = false
   editingInstrumentId = id
-  showLabelEditor(chartPointToScreen(instrumentCentre(inst)), inst.label ?? '', INSTRUMENT_LABEL[inst.type])
+  showLabelEditor(chartPointToScreen(instrumentCentre(inst)), inst.label ?? '', defaultLabelHint(inst.type))
+}
+
+// Placeholder for an instrument's label: what it's called if left blank. Seats
+// have no default label, as in rows.
+function defaultLabelHint(type: InstrumentType): string {
+  return isSeat(type) ? '' : INSTRUMENT_LABEL[type]
 }
 
 function setInstrumentLabel(id: string, text: string) {
@@ -2475,9 +2486,12 @@ function commitChairLabel() {
       const c = config.rows[r.rowIndex]?.chairs[r.chairIndex]
       return c?.enabled && (overwrite || !c.label)
     })
-    if (targets.length && chairLabelInput.value !== '') {
+    const seats = singleSeats(bulkLabelSeats).filter(s => overwrite || !s.label)
+    if ((targets.length || seats.length) && chairLabelInput.value !== '') {
       history.push(config)
       for (const r of targets) config.rows[r.rowIndex].chairs[r.chairIndex].label = chairLabelInput.value
+      for (const s of seats) s.label = chairLabelInput.value
+      renderInspector()
       renderChart()
     }
     return
@@ -2496,6 +2510,7 @@ function closeChairLabelEditor() {
   editingConductor = false
   editingInstrumentId = null
   bulkLabelTargets = null
+  bulkLabelSeats = []
   chairLabelInput.style.display = 'none'
 }
 
@@ -3089,7 +3104,7 @@ window.addEventListener('pointerup', (e) => {
         setSelectedInstruments(renderer.instrumentsInRect(start.x, start.y, end.x, end.y))
         renderChart()
         if (valid.length > 0) openBulkChairMenu(valid, e.clientX, e.clientY, centre)
-      } else applyBulkTool(refs, centre)
+      } else applyBulkTool(refs, renderer.instrumentsInRect(start.x, start.y, end.x, end.y), centre)
       suppressClickAfterPan = true   // swallow the trailing click
     }
     marqueeState = null
@@ -3575,18 +3590,32 @@ const resolveMoveDest = (dest: number | 'new') => dest === 'new' ? appendEmptyRo
 // --- Right-click / long-press context menu on a chair or stand ---------------
 const CHAIR_SWATCHES = ['#a8d8ea', '#b6e2a1', '#f6d365', '#f4a261', '#e5a1c4', '#cfcfcf', '#ffffff']
 
+// The single chairs and stools (fixed instruments, but labelled and coloured
+// like chairs in rows) — all of them, or just those with these ids.
+function singleSeats(ids?: string[]): FixedInstrument[] {
+  return config.instruments.filter(i => isSeat(i.type) && (!ids || ids.includes(i.id)))
+}
+
+function seatColor(seat: FixedInstrument): string {
+  return seat.color ?? DEFAULT_CHAIR_COLOR
+}
+
+// The default is left unset, so picking it again leaves a chart unchanged.
+function setSeatColor(seat: FixedInstrument, color: string) {
+  if (color === DEFAULT_CHAIR_COLOR) delete seat.color
+  else seat.color = color
+}
+
 // Pop a native colour picker for one chair (the menu's "custom colour").
-function openChairColorPicker(rowIndex: number, chairIndex: number) {
-  const chair = config.rows[rowIndex]?.chairs[chairIndex]
-  if (!chair) return
+function openSeatColorPicker(current: string, onPick: (color: string) => void) {
   const input = document.createElement('input')
   input.type = 'color'
-  input.value = /^#[0-9a-fA-F]{6}$/.test(chair.color) ? chair.color : '#a8d8ea'
+  input.value = /^#[0-9a-fA-F]{6}$/.test(current) ? current : '#a8d8ea'
   input.style.cssText = 'position:fixed;left:-9999px;top:0'
   document.body.appendChild(input)
   input.addEventListener('change', () => {
     history.push(config)
-    chair.color = input.value
+    onPick(input.value)
     renderChart()
     input.remove()
   })
@@ -3616,6 +3645,11 @@ function openCanvasContextMenu(clientX: number, clientY: number, x: number, y: n
         { kind: 'segment', label: 'Size', options: sizeOptionsFor(inst.type).map(o => ({
           label: o.label, active: o.size === size, onClick: () => applyInstrumentSize(o.size),
         })) },
+        ...(isSeat(inst.type) ? [{
+          kind: 'swatches', label: 'Colour', colors: CHAIR_SWATCHES, current: seatColor(inst),
+          onPick: c => mut(() => setSeatColor(inst, c)),
+          onCustom: () => openSeatColorPicker(seatColor(inst), c => setSeatColor(inst, c)),
+        } satisfies MenuItem] : []),
         { kind: 'action', label: inst.hasStand ? 'Remove music stand' : 'Add music stand',
           onClick: () => mut(() => { inst.hasStand = !inst.hasStand }) },
         { kind: 'action', label: 'Delete', danger: true, onClick: () => mut(() => {
@@ -3663,7 +3697,7 @@ function openCanvasContextMenu(clientX: number, clientY: number, x: number, y: n
       ] },
       { kind: 'swatches', label: 'Colour', colors: CHAIR_SWATCHES, current: chair.color,
         onPick: (c) => mut(() => { chair.color = c }),
-        onCustom: () => openChairColorPicker(hit.rowIndex, hit.chairIndex) },
+        onCustom: () => openSeatColorPicker(chair.color, c => { chair.color = c }) },
     ]
     // Relocate this chair to another row (only worth offering with somewhere
     // to send it). A desk gets a second option that takes both players, so
@@ -3737,10 +3771,17 @@ function openBulkChairMenu(
   const standOf = (r: { rowIndex: number; chairIndex: number }) =>
     chairStandMode(config.rows[r.rowIndex].chairs, r.chairIndex)
   const allStand = (m: StandMode) => targets.every(r => standOf(r) === m)
-  const colours = new Set(targets.map(r => chairOf(r)!.color))
+  // Labels and colours also apply to any single chairs / stools in the box
+  // (which selected them); the rest of the menu is only for chairs in rows.
+  const seatIds = singleSeats(selectedInstrumentIds).map(s => s.id)
+  const colours = new Set([...targets.map(r => chairOf(r)!.color), ...singleSeats(seatIds).map(seatColor)])
+  const paint = (c: string) => {
+    for (const r of targets) { const chair = chairOf(r); if (chair) chair.color = c }
+    for (const s of singleSeats(seatIds)) setSeatColor(s, c)
+  }
 
   const items: MenuItem[] = [
-    { kind: 'action', label: 'Edit labels…', onClick: () => openBulkLabelEditor(targets, chartPointToScreen(centre)) },
+    { kind: 'action', label: 'Edit labels…', onClick: () => openBulkLabelEditor(targets, seatIds, chartPointToScreen(centre)) },
     { kind: 'segment', label: 'Visible', options: [
       { label: 'Show', active: allAre(c => c.enabled, true), onClick: () => mut(() => { for (const r of targets) chairOf(r)!.enabled = true }) },
       { label: 'Hide', active: allAre(c => c.enabled, false), onClick: () => mut(() => { for (const r of targets) chairOf(r)!.enabled = false }) },
@@ -3757,8 +3798,8 @@ function openBulkChairMenu(
     ] },
     { kind: 'swatches', label: 'Colour', colors: CHAIR_SWATCHES,
       current: colours.size === 1 ? [...colours][0] : '',
-      onPick: (c) => mut(() => { for (const r of targets) chairOf(r)!.color = c }),
-      onCustom: () => openBulkColorPicker(targets) },
+      onPick: (c) => mut(() => paint(c)),
+      onCustom: () => openSeatColorPicker([...colours][0], paint) },
   ]
   if (config.rows.length > 1) {
     items.push({ kind: 'segment', label: 'Move to row', options: moveRowOptions(
@@ -3768,28 +3809,9 @@ function openBulkChairMenu(
   }
   items.push({ kind: 'action', label: `Delete ${targets.length} chair${targets.length !== 1 ? 's' : ''}`,
     danger: true, onClick: () => mut(() => { deleteChairs(targets); selectedChairs = []; updateAllInputs() }) })
-  showContextMenu(clientX, clientY, `${targets.length} chair${targets.length !== 1 ? 's' : ''}`, items)
+  showContextMenu(clientX, clientY,
+    `${targets.length} chair${targets.length !== 1 ? 's' : ''}${seatIds.length ? ` + ${seatIds.length} single` : ''}`, items)
   return true
-}
-
-// Custom colour for a whole marquee selection (the bulk menu's "custom").
-function openBulkColorPicker(targets: { rowIndex: number; chairIndex: number }[]) {
-  const first = config.rows[targets[0].rowIndex]?.chairs[targets[0].chairIndex]
-  const input = document.createElement('input')
-  input.type = 'color'
-  input.value = first && /^#[0-9a-fA-F]{6}$/.test(first.color) ? first.color : '#a8d8ea'
-  input.style.cssText = 'position:fixed;left:-9999px;top:0'
-  document.body.appendChild(input)
-  input.addEventListener('change', () => {
-    history.push(config)
-    for (const r of targets) {
-      const c = config.rows[r.rowIndex]?.chairs[r.chairIndex]
-      if (c) c.color = input.value
-    }
-    renderChart()
-    input.remove()
-  })
-  input.click()
 }
 
 // Marquee Stand: 'desk' pairs *consecutive adjacent* selected chairs within each
@@ -3826,11 +3848,14 @@ function applyStandModeToTargets(targets: { rowIndex: number; chairIndex: number
 
 // Open the floating label input in bulk mode (free-type Label tool + marquee):
 // committing writes the typed value to every target at once.
-function openBulkLabelEditor(targets: { rowIndex: number; chairIndex: number }[], pos: { x: number; y: number }) {
+function openBulkLabelEditor(
+  targets: { rowIndex: number; chairIndex: number }[], seatIds: string[], pos: { x: number; y: number },
+) {
   editingChair = null
   editingConductor = false
   editingInstrumentId = null
   bulkLabelTargets = targets
+  bulkLabelSeats = seatIds
   showLabelEditor(pos, '')
 }
 
@@ -3872,19 +3897,29 @@ function updateToolPill() {
 }
 
 // Apply the active chair tool to every enabled chair caught by a marquee drag,
-// in a single undo step. `centre` is the box centre (chart coords), used only to
-// place the free-type bulk-label input.
-function applyBulkTool(refs: { rowIndex: number; chairIndex: number }[], centre: { x: number; y: number }) {
+// in a single undo step. Label and Colour include any single chairs / stools
+// among the boxed instruments; the other tools are only for chairs in rows.
+// `centre` is the box centre (chart coords), used only to place the free-type
+// bulk-label input.
+function applyBulkTool(
+  refs: { rowIndex: number; chairIndex: number }[], instrumentIds: string[], centre: { x: number; y: number },
+) {
   if (activeTool === null) return   // select mode: nothing to bulk-apply
   const targets = refs.filter(r => config.rows[r.rowIndex]?.chairs[r.chairIndex]?.enabled)
-  if (targets.length === 0) return
+  const seats = activeTool === 'label' || activeTool === 'color' ? singleSeats(instrumentIds) : []
+  if (targets.length === 0 && seats.length === 0) return
 
   if (activeTool === 'label') {
-    if (selectedLabel === null) { openBulkLabelEditor(targets, chartPointToScreen(centre)); return }
+    if (selectedLabel === null) {
+      openBulkLabelEditor(targets, seats.map(s => s.id), chartPointToScreen(centre))
+      return
+    }
     const toWrite = targets.filter(r => overwriteLabels || !config.rows[r.rowIndex].chairs[r.chairIndex].label)
-    if (toWrite.length === 0) return
+    const seatsToWrite = seats.filter(s => overwriteLabels || !s.label)
+    if (toWrite.length === 0 && seatsToWrite.length === 0) return
     history.push(config)
     for (const r of toWrite) config.rows[r.rowIndex].chairs[r.chairIndex].label = selectedLabel
+    for (const s of seatsToWrite) s.label = selectedLabel
     renderChart()
     return
   }
@@ -3892,6 +3927,7 @@ function applyBulkTool(refs: { rowIndex: number; chairIndex: number }[], centre:
   history.push(config)
   if (activeTool === 'color') {
     for (const r of targets) config.rows[r.rowIndex].chairs[r.chairIndex].color = activeColor
+    for (const s of seats) setSeatColor(s, activeColor)
   } else if (activeTool === 'toggle') {
     for (const r of targets) config.rows[r.rowIndex].chairs[r.chairIndex].enabled = false
   } else if (activeTool === 'stool') {
@@ -3934,6 +3970,15 @@ canvas.addEventListener('click', (e) => {
     if (activeTool === 'label' && pressedInstrumentId) {
       if (selectedLabel !== null) setInstrumentLabel(pressedInstrumentId, selectedLabel)
       else openInstrumentLabelEditor(pressedInstrumentId)
+    }
+    // The Colour tool paints single chairs and stools like any other chair.
+    if (activeTool === 'color' && pressedInstrumentId) {
+      const [seat] = singleSeats([pressedInstrumentId])
+      if (seat && seatColor(seat) !== activeColor) {
+        history.push(config)
+        setSeatColor(seat, activeColor)
+        renderChart()
+      }
     }
     return
   }
@@ -4416,16 +4461,20 @@ function bindEvents() {
   resetColorsBtn.addEventListener('click', () => {
     history.push(config)
     config.rows.forEach(row => row.chairs.forEach(c => { c.color = DEFAULT_CHAIR_COLOR }))
+    singleSeats().forEach(s => setSeatColor(s, DEFAULT_CHAIR_COLOR))
     renderChart()
   })
 
   clearLabelsBtn.addEventListener('click', async () => {
     const labelled = config.rows.reduce(
       (n, row) => n + row.chairs.filter(c => c.label).length, 0)
+      + singleSeats().filter(s => s.label).length
     if (labelled === 0) return
     if (!await showConfirm(`Clear ${labelled} chair label${labelled !== 1 ? 's' : ''}? This can be undone.`, { title: 'Clear labels', confirmLabel: 'Clear' })) return
     history.push(config)
     config.rows.forEach(row => row.chairs.forEach(c => { c.label = '' }))
+    singleSeats().forEach(s => { delete s.label })
+    renderInspector()
     renderLabelList()
     renderChart()
   })

@@ -64,6 +64,12 @@ export function drumCount(inst: Pick<FixedInstrument, 'type' | 'count'>): number
   return Math.max(range.min, Math.min(range.max, Math.round(inst.count ?? range.default)))
 }
 
+// The single chair and stool: placed freely like any fixed instrument, but
+// labelled and coloured like the chairs in rows.
+export function isSeat(type: InstrumentType): boolean {
+  return type === 'chair' || type === 'stool'
+}
+
 /**
  * Each glyph is drawn centred at (0, 0) in the canvas's current (already
  * translated and possibly rotated) frame, and returns its half-width /
@@ -73,6 +79,8 @@ export function drumCount(inst: Pick<FixedInstrument, 'type' | 'count'>): number
  *                          centred on top of the glyph
  *   - labelInside: false → renderer drops the label below the glyph's
  *                          rotated bounding box
+ *
+ * Seats (isSeat) ignore it: their label is drawn on them, as on row chairs.
  *
  * All glyphs are monochrome (black silhouettes with optional white inner
  * detail) so the chart stays a clean black-and-white diagram; chair
@@ -713,10 +721,10 @@ export function drawTrapTable(ctx: CanvasRenderingContext2D, size = 1): GlyphRes
 // at the top of the local frame, matching the back-away-from-conductor
 // convention of in-row chairs in the unflipped layout.
 // ---------------------------------------------------------------------------
-export function drawSingleChair(ctx: CanvasRenderingContext2D): GlyphResult {
+export function drawSingleChair(ctx: CanvasRenderingContext2D, color = '#e8e8e8'): GlyphResult {
   const size = 30
   const hw = size / 2
-  ctx.fillStyle = '#e8e8e8'
+  ctx.fillStyle = color
   ctx.fillRect(-hw, -hw, size, size)
   ctx.strokeStyle = '#555'
   ctx.lineWidth = 1.5
@@ -754,7 +762,7 @@ export function drawSingleStand(ctx: CanvasRenderingContext2D): GlyphResult {
 // unchanged. Used by bassists (and anyone else playing tall instruments
 // who prefers perching to sitting).
 // ---------------------------------------------------------------------------
-export function drawStool(ctx: CanvasRenderingContext2D): GlyphResult {
+export function drawStool(ctx: CanvasRenderingContext2D, color = '#e8e8e8'): GlyphResult {
   const r = 13                  // seat radius
   const legLen = 5              // how far each leg sticks past the seat
   const legW = 3                // leg thickness
@@ -775,7 +783,7 @@ export function drawStool(ctx: CanvasRenderingContext2D): GlyphResult {
   // Round seat
   ctx.beginPath()
   ctx.arc(0, 0, r, 0, Math.PI * 2)
-  ctx.fillStyle = '#e8e8e8'
+  ctx.fillStyle = color
   ctx.fill()
   ctx.strokeStyle = '#555'
   ctx.lineWidth = 1.5

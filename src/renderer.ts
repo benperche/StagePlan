@@ -8,7 +8,7 @@ import { countSeating } from './seating-totals'
 import {
   drawDrumkit, drawPiano, drawAmp, drawTimpani, drawMallet, drawHarp,
   drawMicrophone, drawGong, drawSuspendedCymbal, drawSnareDrum, drawBassDrum, drawTrapTable,
-  drawBongos, drawCongas, drumCount,
+  drawBongos, drawCongas, drumCount, isSeat,
   drawSingleChair, drawSingleStand, drawStool, drawGenericRect,
   glyphHandlesOwnSize,
 } from './instrument-glyphs'
@@ -1593,9 +1593,9 @@ export class Renderer {
       case 'trap-table': return drawTrapTable(ctx, instrumentScale(inst))
       case 'bongos':     return drawBongos(ctx)
       case 'congas':     return drawCongas(ctx, inst)
-      case 'chair':      return drawSingleChair(ctx)
+      case 'chair':      return drawSingleChair(ctx, inst.color)
       case 'stand':      return drawSingleStand(ctx)
-      case 'stool':      return drawStool(ctx)
+      case 'stool':      return drawStool(ctx, inst.color)
       case 'square':     return drawGenericRect(ctx, 28, 28)
       case 'rectangle':  return drawGenericRect(ctx, 42, 26)
       default:           return { hw: 0, hh: 0, labelInside: false }
@@ -1692,7 +1692,10 @@ export class Renderer {
 
       // 2) Draw the label OUTSIDE the rotation so it stays horizontal
       const text = this.instrumentLabel(inst)
-      if (labelInside) {
+      if (isSeat(inst.type)) {
+        // On the seat, matching the chairs in rows
+        this.drawSeatLabel(ctx, text, cx, cy, config.rows[0]?.fontSize ?? 13, scale)
+      } else if (labelInside) {
         // Centred over the instrument's centre, white on dark fill
         ctx.save()
         ctx.fillStyle = '#fff'
@@ -2260,38 +2263,48 @@ export class Renderer {
 
     ctx.restore()
 
-    // Label drawn upright, supports % as a line-break within the label.
-    // Long labels (e.g. "Tenor S 1") shrink-to-fit: measure the widest line
-    // and step the font size down (floored at 7px) instead of letting
-    // fillText's maxWidth horizontally squish the glyphs into a smear.
-    // maxWidth stays on the draw as a last resort for extreme labels.
     // A hovered chair with an armed Label previews that label as a ghost in
     // place of its current text (stamping overwrites, so this IS the outcome).
     const previewLabel = preview?.kind === 'label' ? preview.text : null
-    const labelText = previewLabel ?? chair.label
-    if (labelText) {
-      const lines = labelText.split('%')
-      const maxW = CHAIR_SIZE + 4
-      let fs = Math.max(8, fontSize - 2)
-      ctx.save()
+    this.drawSeatLabel(ctx, previewLabel ?? chair.label, cx, cy, fontSize, 1, previewLabel !== null)
+  }
+
+  // A label on a seat: chairs in rows, and the single chair / stool (`scale` is
+  // their size setting). Drawn upright, supports % as a line-break within the
+  // label. Long labels (e.g. "Tenor S 1") shrink-to-fit: measure the widest
+  // line and step the font size down (floored at 7px) instead of letting
+  // fillText's maxWidth horizontally squish the glyphs into a smear.
+  // maxWidth stays on the draw as a last resort for extreme labels.
+  private drawSeatLabel(
+    ctx: CanvasRenderingContext2D,
+    text: string,
+    cx: number, cy: number,
+    fontSize: number,
+    scale = 1,
+    ghost = false,
+  ) {
+    if (!text) return
+    const lines = text.split('%')
+    const maxW = (CHAIR_SIZE + 4) * scale
+    let fs = Math.max(7, Math.max(8, fontSize - 2) * scale)
+    ctx.save()
+    ctx.font = `bold ${fs}px sans-serif`
+    const widest = Math.max(...lines.map(l => ctx.measureText(l).width))
+    if (widest > maxW) {
+      fs = Math.max(7, Math.floor(fs * maxW / widest))
       ctx.font = `bold ${fs}px sans-serif`
-      const widest = Math.max(...lines.map(l => ctx.measureText(l).width))
-      if (widest > maxW) {
-        fs = Math.max(7, Math.floor(fs * maxW / widest))
-        ctx.font = `bold ${fs}px sans-serif`
-      }
-      const lh = fs + 3
-      const totalH = lines.length * lh
-      ctx.fillStyle = '#222'
-      if (previewLabel !== null) ctx.globalAlpha = 0.5
-      ctx.textAlign = 'center'
-      ctx.textBaseline = 'middle'
-      lines.forEach((line, i) => {
-        const ly = cy - totalH / 2 + i * lh + lh / 2
-        ctx.fillText(line, cx, ly, maxW)
-      })
-      ctx.restore()
     }
+    const lh = fs + 3
+    const totalH = lines.length * lh
+    ctx.fillStyle = '#222'
+    if (ghost) ctx.globalAlpha = 0.5
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    lines.forEach((line, i) => {
+      const ly = cy - totalH / 2 + i * lh + lh / 2
+      ctx.fillText(line, cx, ly, maxW)
+    })
+    ctx.restore()
   }
 
   private drawGhostChair(

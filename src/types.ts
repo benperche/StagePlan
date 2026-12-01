@@ -109,6 +109,8 @@ export interface FixedInstrument {
   // timpani arc and counted in the chart's stool total.
   stool?: boolean
   label?: string      // optional override for the displayed label
+  // Single chair / stool only: seat colour. Unset = the default chair colour.
+  color?: string
   // Microphone-only: whether the mic sits on a mic stand (default true) and
   // whether it's a wireless unit (default false = wired, drawn with a cable).
   micStand?: boolean
