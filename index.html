@@ -464,6 +464,11 @@
           ⬆ Open backup file
           <input type="file" id="load-input" accept=".json" />
         </label>
+        <!-- Unsaved work whose tab has closed (see recovery.ts) -->
+        <section id="recovered" class="recovered" hidden>
+          <h3>Unsaved charts from closed tabs</h3>
+          <div id="recovered-list"></div>
+        </section>
         <input type="search" id="library-search" placeholder="Search charts…" />
         <div id="library-list"></div>
         <p class="hint">

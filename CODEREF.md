@@ -34,6 +34,7 @@ Internal notes for working on the codebase. Not user-facing.
 | `src/presets.ts` | The preset library, the Boosey & Hawkes notation parser (`parseOrchestraNotation`, `describeComposition`), and the orchestra-row builder (`buildOrchestraRows`). Self-contained: input shorthand → `Row[]`. |
 | `src/serializer.ts` | Persistence — JSON save/load, URL-hash encode/decode, PNG export. The hash encoder strips `backgroundImage` (too big for a URL) and reports back. |
 | `src/chart-file.ts` | Pure helpers for the Save / Save as / New flow: `fingerprint(config)` (has this chart changed?) and name suggestions. Unit-tested. |
+| `src/recovery.ts` | Which recovery copy (autosave) belongs to which tab, using sessionStorage ids and Web Locks, plus finding, taking and pruning copies whose tabs have closed. No UI; the browser features are passed in, so the unit tests can run several tabs at once. |
 | `src/library.ts` | Browser-only chart library backed by IndexedDB (DB `stageplan`, stores `charts` and `folders`). Exposes CRUD: `listCharts/loadChart/createChart/updateChart/restorePrevious/deleteChart/duplicateChart/renameChart/moveChart` and `listFolders/createFolder/deleteFolder`. Pure storage — no UI. |
 | `src/main.ts` | The UI/glue. App state (`config`, history, drag tracking), event handlers, init, render loop trigger. The orchestration that ties everything together. |
 | `src/dom.ts` | All `document.getElementById` lookups. One file, organised by sidebar panel, so adding a new control means editing one obvious place. |
@@ -603,15 +604,49 @@ Rules to keep:
   (`releaseShareLink`), so a refresh can't replace that work with the link's
   version. A link that would replace unsaved work asks first, including one
   pasted into an open tab (`hashchange`).
-- **Known gap**: tabs share one autosave slot, so a refresh can bring back
-  whichever tab wrote last. Charts saved to My charts aren't affected.
+- **Two tabs can open the same saved chart.** Their recovery copies are
+  separate, but both save to the same entry and the last save wins (the one it
+  replaced becomes `previous`). Nothing warns about it.
+
+### Recovery copies, one per tab (`recovery.ts`)
+
+Each tab has an id in sessionStorage, a copy in localStorage
+(`stageplan_working_chart:<id>`), and holds the Web Lock `stageplan_tab:<id>`
+for as long as it's open. The lock is needed because duplicating a tab also
+copies its sessionStorage, and because the browser frees a lock even if the tab
+crashes. A copy whose lock nobody holds is an **orphan**.
+
+`Recovery.claim()` runs first at startup:
+
+| Tab | Gets |
+|---|---|
+| Has an id, and its lock is free (a refresh) | its own copy (`own`) |
+| Has an id, but the lock is taken (a duplicate) | a new id, starting from that copy (`duplicate`) |
+| No id, no other tabs open (reopening the app) | the most recently used orphan (`resumed`) |
+| No id, other tabs open (an extra tab) | a blank chart (`new`) |
+| The old shared copy exists (upgrading) | that copy, moved to its own (`resumed`) |
+| No Web Locks (older browsers) | the one shared copy, as before (`shared`) |
+
+- "Most recently used" goes by `usedAt` (`lastUsed`, set by `scheduleAutosave`),
+  not when the copy was written: quitting the browser writes every tab's.
+- Orphans with unsaved work are listed at the top of My charts, to open or
+  discard, with a dot on its button (`renderRecovered`). **They're never deleted
+  automatically.** Orphans without any go after 7 days, or sooner if an autosave
+  runs out of room. Not straight away, because a browser can unload a background
+  tab to save memory and bring it back later.
+- **Never read-then-write another tab's copy without its lock.** Use
+  `recovery.take()`, which also covers its tab coming back at that moment.
+- If Back/Forward brings a page back from memory (`pageshow` with `persisted`),
+  its lock may have gone to another tab. It reloads, with `copyFrozen` set so
+  nothing writes to the copy first.
 
 ### Formats and autosave
 
 - **Backup file** (`saveToJson`; "Download backup file" in Export, "Open backup file" in My charts): full `ChartConfig` including `backgroundImage` as a data URL. Survives anything.
 - **Share link**: `encodeToHash` (async) strips `backgroundImage` (URLs can't carry MB-scale data) **and all row/chair/instrument ids** (runtime identity only — incompressible UUID noise), deflates the JSON with the native `CompressionStream('deflate-raw')`, and base64**url**s the bytes under a `#2.` prefix (a symphony chart is ~900 chars vs ~24k under the old scheme). `decodeFromHash` (async) dispatches on the prefix — legacy v1 links (`btoa(encodeURIComponent(json))`, no prefix; '.' can't appear in btoa output) still decode — and regenerates fresh ids via `restoreIds`. Browsers without `CompressionStream` (pre-2023) fall back to *encoding* v1, which decodes everywhere. Returns `{ hash, strippedBackground }`; when stripped, the share-URL display appends a one-line warning telling the user to download a backup file for full fidelity. The round-trip, legacy fallback, id regeneration and size bound are locked by `tests/serializer.test.ts`.
 - **PNG export / Print**: rendered to **A4-landscape proportions** (`EXPORT_W`×`EXPORT_H`, 2100×1485 ≈ √2), not the screen-shaped on-screen canvas, so the chart auto-fills the page. PNG renders to a throwaway off-screen canvas; print re-renders the live canvas at that size in a `beforeprint` handler (and restores it in `afterprint`). Both suppress the instrument selection box **and pass `showGhosts: false`** so hidden/disabled seats leave no mark at all (the dashed ghost outline is an editing affordance only). The on-screen render passes `showGhosts: activeTab !== 'export'`, so the Export-tab preview is a faithful WYSIWYG of the output, while Setup/Edit/Layout keep ghosts visible and clickable. The print `@media` CSS then `object-fit: contain`s the now-A4 canvas onto the A4 page with no letterboxing.
-- **Working-chart autosave** (`stageplan_working_chart` in `localStorage`): mirrors the chart on screen plus its file state (`WorkingChart`) on a 500ms debounce after every render (`scheduleAutosave`), and restores it on the next launch. That's also when the file bar's status updates; the guards call `isDirty()` directly, so they're never out of date. `persistWorkingChart()` returns `'full' | 'partial' | 'failed'` — `partial` means the quota forced it to drop `backgroundImage` (`backgroundDropped`). After startup, `syncWithLibrary()` checks the restored chart against its library copy: it picks up a rename or deletion from another tab, resets `baseline`, and puts a dropped photo back (the next Save would otherwise wipe it from the saved chart). It doesn't hold up startup.
+- **Working-chart autosave** (this tab's recovery copy, see above): mirrors the chart on screen plus its file state (`WorkingChart`) on a 500ms debounce after every render (`scheduleAutosave`), and restores it on the next launch. That's also when the file bar's status updates; the guards call `isDirty()` directly, so they're never out of date. `persistWorkingChart()` returns `'full' | 'partial' | 'failed'` — `partial` means the quota forced it to drop `backgroundImage` (`backgroundDropped`). After startup, `syncWithLibrary()` checks the restored chart against its library copy: it picks up a rename or deletion from another tab, resets `baseline`, and puts a dropped photo back (the next Save would otherwise wipe it from the saved chart). It doesn't hold up startup.
+- **Flushing**: the autosave is also written when the tab is hidden (phones often close background tabs without a `beforeunload`) and on `pagehide`.
 - **Unload guard**: `beforeunload` flushes the autosave, then warns only if unsaved work would really be lost — never when the autosave kept everything, or when the chart has no unsaved changes and is in My charts.
 - **URL hash on load**: decoded by `decodeFromHash`, passed through `migrateConfig` (which merges in any newer default fields the saved config is missing).
 - **Malformed input is rejected, not absorbed.** `serializer.migrate()` throws unless the data is an object with a `rows` array, so a stray JSON file or a corrupt share link fails cleanly (the file loader and `openSharedChart` each show a message, and the chart on screen stays) instead of `migrateConfig` spreading garbage over the defaults.

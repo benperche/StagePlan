@@ -11,7 +11,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 `npm test` (Vitest) runs a unit-test suite in `tests/` covering the pure
 modules (`section-layout.ts`, `presets.ts`, `serializer.ts`, `snap.ts`,
-`seating-totals.ts`, `chart-file.ts`, `state.ts`'s `History` and
+`seating-totals.ts`, `chart-file.ts`, `recovery.ts`, `state.ts`'s `History` and
 `makeInstrument`); there's no
 DOM/renderer test coverage and no linter configured. For anything touching
 rendering, "verification" still means running the dev server and checking
@@ -72,6 +72,8 @@ work. The big picture:
 - **`src/serializer.ts`** — JSON save/load, URL-hash encode/decode, PNG export.
 - **`src/chart-file.ts`** — pure helpers for Save / Save as: change detection
   (`fingerprint`) and chart-name suggestions.
+- **`src/recovery.ts`** — gives each tab its own recovery copy (autosave),
+  using Web Locks to tell which tabs are open; finds those left by closed tabs.
 - **`src/library.ts`** — IndexedDB chart library (DB `stageplan`); pure storage,
   no UI.
 - **`src/main.ts`** — the UI glue: app state, event handlers, init, render loop.

@@ -8,6 +8,7 @@ import {
 } from './presets'
 import { saveToJson, loadFromJson, encodeToHash, decodeFromHash, exportToPng } from './serializer'
 import * as library from './library'
+import { Recovery, browserEnv } from './recovery'
 import { showAlert, showConfirm, showPrompt, showChoice, isDialogOpen } from './dialog'
 import { UNTITLED, fingerprint, isNameTaken, suggestSaveAsName, uniqueName } from './chart-file'
 import { showContextMenu, closeContextMenu, contextMenuOpen, type MenuItem } from './context-menu'
@@ -416,7 +417,7 @@ import {
   loadInput, exportPngBtn, printBtn, shareLinkBtn, shareUrlDisplay, presetSelect, applyPresetBtn, clearPresetBtn,
   libraryDrawer, libraryBackdrop, libraryOpenBtn, libraryCloseBtn,
   fileName, fileNameBtn, fileStatus, fileSaveBtn, fileSaveAsBtn, fileNewBtn, libraryNewFolderBtn,
-  librarySearch, libraryList,
+  librarySearch, libraryList, recoveredSection, recoveredList,
   customOrchestraBtn, customOrchestraModal, customOrchestraTitle, customOrchestraNotation,
   customOrchestraPreview, customOrchestraApply, customOrchestraCancel,
   coModeSimpleBtn, coModeAdvancedBtn, coSimplePanel, coAdvancedPanel,
@@ -440,18 +441,17 @@ async function init() {
   // (Async because the current hash format inflates via DecompressionStream.)
   const shared = location.hash ? await decodeFromHash(location.hash) : null
 
-  // Pick up where the last session left off (autosave safety net)…
-  const restored = restoreWorkingChart()
+  // Pick up this tab's chart, or where the last session left off…
+  const claim = await recovery.claim()
+  const restored = parseWorkingChart(claim.raw)
   if (restored) {
     config = restored.config
     currentChartId = restored.currentChartId
     currentChartName = restored.name
   }
   migrateConfig(config)
-  savedTitle = restored?.savedTitle ?? config.title
-  baseline = !restored ? fingerprint(config)
-    : restored.dirty === false ? fingerprint(config)
-    : restored.baseline ?? (restored.currentChartId ? '' : fingerprint(makeDefaultConfig()))
+  if (restored) restoreSaveState(restored)
+  else markSaved()
 
   // …unless this is a share link. If that would replace unsaved work, show the
   // work first and ask (below, once the UI is up).
@@ -475,6 +475,7 @@ async function init() {
   if (askAboutShared) runFileAction(() => openSharedChart(shared))
   else if (location.hash && !shared) runFileAction(() => openSharedChart(null))
   void syncWithLibrary(restored?.backgroundDropped === true)
+  void checkForRecovered(claim.source, claim.raw === null)
   // setConfig isn't usable here yet (bindEvents hasn't wired things up
   // until after this returns). The default/hash-loaded path is the one
   // case where we mutate config in place and then sync everything below.
@@ -517,7 +518,13 @@ function maybeShowIntro() {
 // unsaved work. Which library chart it is (and whether it has unsaved changes)
 // rides along, so a restored chart still Saves in place. Best-effort
 // throughout — storage can be full or blocked.
-const WORKING_KEY = 'stageplan_working_chart'
+//
+// Each tab has its own copy; recovery.ts works out which. Unsaved charts whose
+// tabs have closed are listed in My charts (renderRecovered).
+const recovery = new Recovery(browserEnv())
+// How long a closed tab's copy is kept once there's nothing unsaved in it. Long
+// enough for the browser to bring a sleeping tab back.
+const KEEP_SAVED_COPIES = 7 * 24 * 60 * 60 * 1000
 interface WorkingChart {
   config: ChartConfig
   currentChartId: string | null
@@ -526,9 +533,17 @@ interface WorkingChart {
   baseline?: string
   dirty?: boolean
   backgroundDropped?: boolean   // the photo didn't fit (see syncWithLibrary)
+  usedAt?: number               // when its tab was last used (see lastUsed)
 }
+// When this tab was last used, to resume the right one next time. Not when its
+// copy was last written: quitting the browser writes every tab's at once.
+let lastUsed = Date.now()
+// Set while reloading after the browser brings this page back (see pageshow).
+let copyFrozen = false
+let lastAutosave: AutosaveResult = 'full'
 let autosaveTimer: number | undefined
 function scheduleAutosave() {
+  lastUsed = Date.now()
   clearTimeout(autosaveTimer)
   autosaveTimer = window.setTimeout(persistWorkingChart, 500)
 }
@@ -536,28 +551,36 @@ function scheduleAutosave() {
 // reads this: if everything is safely mirrored there's nothing to warn about.
 type AutosaveResult = 'full' | 'partial' | 'failed'
 function persistWorkingChart(): AutosaveResult {
+  if (copyFrozen) return lastAutosave
   const dirty = isDirty()
   updateFileBar(dirty)
-  const working: WorkingChart = {
-    config, currentChartId, name: currentChartName, savedTitle, baseline, dirty,
+  lastAutosave = writeWorkingChart({
+    config, currentChartId, name: currentChartName, savedTitle, baseline, dirty, usedAt: lastUsed,
+  })
+  if (lastAutosave !== 'full') {
+    // Closed tabs' copies with nothing unsaved in them may be taking up the
+    // room. Clear them out, and try again if there were any.
+    void recovery.prune(0).then(removed => { if (removed) persistWorkingChart() }).catch(() => {})
   }
+  return lastAutosave
+}
+function writeWorkingChart(working: WorkingChart): AutosaveResult {
   try {
-    localStorage.setItem(WORKING_KEY, JSON.stringify(working))
+    recovery.write(JSON.stringify(working))
     return 'full'
   } catch {
     // Usually the quota, blown by a large background image. Retry without it so
     // at least the layout survives — better than losing everything.
     try {
-      const { backgroundImage: _omit, ...rest } = config
-      localStorage.setItem(WORKING_KEY, JSON.stringify({ ...working, config: rest, backgroundDropped: true }))
+      const { backgroundImage: _omit, ...rest } = working.config
+      recovery.write(JSON.stringify({ ...working, config: rest, backgroundDropped: true }))
       return 'partial'   // layout kept, background photo lost
     } catch { return 'failed' }   // storage unavailable — nothing kept
   }
 }
-function restoreWorkingChart(): WorkingChart | null {
+function parseWorkingChart(raw: string | null): WorkingChart | null {
+  if (!raw) return null
   try {
-    const raw = localStorage.getItem(WORKING_KEY)
-    if (!raw) return null
     const w = JSON.parse(raw) as Partial<WorkingChart>
     // Same shape guard as the file/hash loaders — ignore anything corrupt.
     if (!w.config || typeof w.config !== 'object' || !Array.isArray(w.config.rows)) return null
@@ -570,8 +593,100 @@ function restoreWorkingChart(): WorkingChart | null {
       baseline: str(w.baseline),
       dirty: typeof w.dirty === 'boolean' ? w.dirty : undefined,
       backgroundDropped: w.backgroundDropped === true,
+      usedAt: typeof w.usedAt === 'number' ? w.usedAt : undefined,
     }
   } catch { return null }
+}
+
+// Once a working chart's config is on screen, put back what it knew about
+// being saved, so its unsaved changes still count as unsaved.
+function restoreSaveState(w: WorkingChart) {
+  savedTitle = w.savedTitle ?? config.title
+  baseline = w.dirty === false ? fingerprint(config)
+    : w.baseline ?? (w.currentChartId ? '' : fingerprint(makeDefaultConfig()))
+}
+
+// --- Unsaved charts from closed tabs ---
+
+async function recoverableCharts() {
+  return (await recovery.orphans()).flatMap(orphan => {
+    const working = orphan.unsaved ? parseWorkingChart(orphan.raw) : null
+    return working ? [{ id: orphan.id, usedAt: orphan.usedAt, working }] : []
+  })
+}
+
+// Show them at the top of My charts, with a dot on its button. Returns how many.
+async function renderRecovered(): Promise<number> {
+  const charts = await recoverableCharts().catch(() => [])
+  recoveredSection.hidden = charts.length === 0
+  libraryOpenBtn.classList.toggle('has-recovered', charts.length > 0)
+  libraryOpenBtn.title = charts.length > 0
+    ? 'Open and organise your saved charts (there are unsaved charts from closed tabs)'
+    : 'Open and organise your saved charts'
+  recoveredList.innerHTML = charts.map(({ id, usedAt, working }) => {
+    const name = escapeText(workingName(working))
+    const when = usedAt ? ` · ${fmtDateTime(usedAt)}` : ''
+    return `<div class="lib-chart-row">
+      <button class="lib-chart-open" data-recover="open" data-id="${escapeText(id)}" title="Open ${name}">${name}</button>
+      <span class="lib-chart-date">${working.currentChartId ? 'Unsaved changes' : 'Never saved'}${when}</span>
+      <button class="lib-chart-action danger" data-recover="discard" data-id="${escapeText(id)}" title="Discard">🗑</button>
+    </div>`
+  }).join('')
+  return charts.length
+}
+
+function workingName(w: WorkingChart): string {
+  return w.name ?? (String(w.config.title ?? '').trim() || UNTITLED)
+}
+
+const RECOVERED_GONE = 'That chart isn’t here any more. Its tab may be open again, or it was opened or discarded in another one.'
+
+async function openRecovered(id: string) {
+  if (!await okToLeaveChart('opening the other chart')) return
+  let opened: WorkingChart | null = null
+  await recovery.take(id, raw => {
+    const working = parseWorkingChart(raw)
+    if (!working) return false
+    opened = working
+    openDocument(working.config, working.currentChartId, working.name)
+    restoreSaveState(working)
+    return true
+  })
+  if (opened) {
+    // Again now the other copy is gone: there may not have been room for both.
+    persistWorkingChart()
+    void syncWithLibrary((opened as WorkingChart).backgroundDropped === true)
+    closeLibrary()
+  } else {
+    await showAlert(RECOVERED_GONE, { title: 'Can’t open chart' })
+  }
+  await renderRecovered()
+}
+
+async function discardRecovered(id: string) {
+  const chart = (await recoverableCharts()).find(c => c.id === id)
+  if (chart && !await showConfirm(
+    chart.working.currentChartId
+      ? `Discard the unsaved changes to “${workingName(chart.working)}”? The version in My charts isn’t affected. This cannot be undone.`
+      : `Discard “${workingName(chart.working)}”? It was never saved, so it will be lost. This cannot be undone.`,
+    { title: 'Discard unsaved chart', confirmLabel: 'Discard', danger: true })) return
+  if (!chart || !await recovery.take(id, () => true)) {
+    await showAlert(RECOVERED_GONE, { title: 'Can’t discard chart' })
+  }
+  await renderRecovered()
+}
+
+// At startup: say if there's unsaved work elsewhere (but not on every refresh),
+// and clear out old copies that have none.
+async function checkForRecovered(source: string, startedEmpty: boolean) {
+  const count = await renderRecovered()
+  if (source === 'own' && startedEmpty) {
+    showToast('This tab’s last chart was opened in another tab or cleared, so here’s a new one')
+  } else if (source !== 'own' && count > 0) {
+    showToast(count === 1 ? 'There’s an unsaved chart from a closed tab in My charts'
+      : `There are ${count} unsaved charts from closed tabs in My charts`)
+  }
+  await recovery.prune(KEEP_SAVED_COPIES).catch(() => {})
 }
 
 // After a restore, check the chart against its library copy: it may have been
@@ -911,6 +1026,7 @@ function openLibrary() {
   libraryDrawer.setAttribute('aria-hidden', 'false')
   libraryBackdrop.hidden = false
   renderLibrary()
+  void renderRecovered()
 }
 
 function closeLibrary() {
@@ -4737,6 +4853,25 @@ function bindEvents() {
     e.returnValue = ''
   })
 
+  // Phones often close background tabs without a beforeunload, so save whenever
+  // this one is hidden. On coming back, another tab may have closed meanwhile.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) persistWorkingChart()
+    else void renderRecovered()
+  })
+  window.addEventListener('focus', () => void renderRecovered())
+
+  // Back/Forward can bring this page back from memory, by which time it may
+  // have lost its lock and another tab taken over its copy. Reload to sort out
+  // whose it is, without writing to it first. (If the autosave couldn't hold
+  // everything, this page has the only full copy, so leave it be.)
+  window.addEventListener('pagehide', () => persistWorkingChart())
+  window.addEventListener('pageshow', (e) => {
+    if (!e.persisted || lastAutosave !== 'full') return
+    copyFrozen = true
+    location.reload()
+  })
+
   // Save / load
   saveBtn.addEventListener('click', () => saveToJson(config))
   loadInput.addEventListener('change', () => {
@@ -4887,6 +5022,13 @@ function bindEvents() {
     const id = btn.dataset['id'] ?? null
     const folder = btn.dataset['folder'] ?? null
     runFileAction(() => handleLibraryAction(action, id, folder))
+  })
+
+  recoveredList.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest('[data-recover]') as HTMLElement | null
+    const id = btn?.dataset['id']
+    if (!btn || !id) return
+    runFileAction(() => (btn.dataset['recover'] === 'open' ? openRecovered(id) : discardRecovered(id)))
   })
 
   shareLinkBtn.addEventListener('click', async () => {

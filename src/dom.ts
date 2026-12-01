@@ -164,6 +164,8 @@ export const libraryBackdrop = document.getElementById('library-backdrop') as HT
 export const libraryOpenBtn = document.getElementById('library-open-btn') as HTMLButtonElement
 export const libraryCloseBtn = document.getElementById('library-close-btn') as HTMLButtonElement
 export const libraryNewFolderBtn = document.getElementById('library-new-folder-btn') as HTMLButtonElement
+export const recoveredSection = document.getElementById('recovered') as HTMLElement
+export const recoveredList = document.getElementById('recovered-list') as HTMLElement
 export const librarySearch = document.getElementById('library-search') as HTMLInputElement
 export const libraryList = document.getElementById('library-list') as HTMLElement
 

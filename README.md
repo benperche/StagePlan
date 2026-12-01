@@ -60,6 +60,7 @@ The **Layout** tab turns the chart into a direct-manipulation canvas (arc guides
 ### Library, save & share
 - **My charts** — a browser-only library (IndexedDB) with folders: save, open, duplicate, rename, move, delete, and search your charts. A chart's name there is separate from the title printed on it.
 - **Save as…** — use any chart as the starting point for a new one; the original stays as it was last saved. Cmd/Ctrl+S saves, adding Shift does Save as.
+- **Crash recovery** — each tab keeps its own copy of the chart on screen. Unsaved charts from closed tabs are listed in My charts.
 - **Restore previous version** — each chart keeps the version its last save replaced.
 - **Undo / redo** — Cmd/Ctrl+Z (and Shift to redo).
 - **Backup files** — full-fidelity JSON files you download from Export and open from My charts, including the background image.
