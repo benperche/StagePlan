@@ -497,8 +497,10 @@ for any other silent-but-big action that deserves an undo reminder.
   scale with the chart. Tuned from the Concert Band / Big Band presets:
   timpani back-right, mallets back-left, kit/gong/aux back-centre, piano +
   amps + harp on the left flank. Small props (mic, stand, chair, stool) keep
-  the old "in front of the conductor" fallback. Positions are stored polar, so
-  the renderer's flip mirroring keeps them behind the band when flipped.
+  the old "in front of the conductor" fallback. Positions are stored polar in
+  the unflipped frame, and the renderer's flip mirroring puts them on the right
+  side when flipped — so `makeInstrument` deliberately doesn't take `flipped`
+  (adjusting for it there flipped small props twice, into the players).
 - **Palette drag**: pressing an `[data-add-instrument]` button and dragging
   (mouse/pen only — touch keeps tap-to-add so the sidebar can scroll) shows a
   `.palette-ghost` chip until the pointer enters `#canvas-area`, then creates

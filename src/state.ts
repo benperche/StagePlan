@@ -92,9 +92,11 @@ const INSERT_DEFAULTS: Partial<Record<InstrumentType, { angle: number; pad: numb
 
 // Default position is type-specific (INSERT_DEFAULTS, relative to the back
 // row) where one exists; small stage props (mic, stand, chair, stool) fall
-// back to "in front of the conductor" where they're easy to grab.
+// back to "in front of the conductor" where they're easy to grab. Angles are
+// always in the unflipped frame: the renderer mirrors every stored position on
+// a flipped chart, so adjusting for the flip here too would undo it.
 export function makeInstrument(
-  type: InstrumentType, flipped: boolean, existing: number, backRadius: number,
+  type: InstrumentType, existing: number, backRadius: number,
 ): FixedInstrument {
   // Tiny stagger so each new add is visible rather than stacked exactly.
   const stagger = (existing % 4) * 14
@@ -109,13 +111,10 @@ export function makeInstrument(
       ...(type === 'timpani' ? { count: 4 } : {}),
     }
   }
-  // -yDir is the direction away from the chairs in canvas y.
-  const yDir = flipped ? 1 : -1
-  const angleAway = -yDir > 0 ? Math.PI / 2 : -Math.PI / 2
   return {
     id: crypto.randomUUID(),
     type,
-    angle: angleAway,
+    angle: Math.PI / 2,   // straight in front, on the side away from the chairs
     distance: 110 + stagger,
     rotation: 0,
     ...(type === 'microphone' ? { micStand: true, wireless: false } : {}),

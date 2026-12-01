@@ -24,7 +24,7 @@ function buildExercisedConfig(): ChartConfig {
   config.arcCenter = Math.PI / 2 + 0.4   // rotated default arc
 
   // Fixed instrument via the state.ts factory.
-  const instrument = makeInstrument('timpani', config.flipped, config.instruments.length, 300)
+  const instrument = makeInstrument('timpani', config.instruments.length, 300)
   config.instruments.push(instrument)
 
   // Background image so we can assert it's stripped by encodeToHash.

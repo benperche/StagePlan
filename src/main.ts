@@ -2656,7 +2656,7 @@ window.addEventListener('pointermove', (e) => {
   pd.preDragConfig = cloneConfig(config)
   history.push(config)
   const sameTypeCount = config.instruments.filter(i => i.type === pd.type).length
-  const inst = makeInstrument(pd.type, config.flipped, sameTypeCount, renderer.backRowRadius(config))
+  const inst = makeInstrument(pd.type, sameTypeCount, renderer.backRowRadius(config))
   const cv = pointerCanvasCoords(e)
   const { x, y } = canvasToChart(cv.x, cv.y)
   setInstrumentCentre(inst, x, y)
@@ -3687,7 +3687,7 @@ function bindEvents() {
       const type = btn.dataset['addInstrument'] as InstrumentType
       history.push(config)
       const sameTypeCount = config.instruments.filter(i => i.type === type).length
-      const inst = makeInstrument(type, config.flipped, sameTypeCount, renderer.backRowRadius(config))
+      const inst = makeInstrument(type, sameTypeCount, renderer.backRowRadius(config))
       config.instruments.push(inst)
       setSelectedInstrument(inst.id)
       renderChart()
@@ -4645,15 +4645,15 @@ function bindEvents() {
       const timp = rawTimp === 1 ? 2 : rawTimp  // 1 timpani makes no sense; snap to 2
       const backRadius = renderer.backRowRadius(config)
       if (timp > 0) {
-        const inst = makeInstrument('timpani', config.flipped, 0, backRadius)
+        const inst = makeInstrument('timpani', 0, backRadius)
         inst.count = timp
         config.instruments.push(inst)
       }
       if (coHarp.checked) {
-        config.instruments.push(makeInstrument('harp', config.flipped, 0, backRadius))
+        config.instruments.push(makeInstrument('harp', 0, backRadius))
       }
       if (coPiano.checked) {
-        config.instruments.push(makeInstrument('piano', config.flipped, 0, backRadius))
+        config.instruments.push(makeInstrument('piano', 0, backRadius))
       }
       if (timp > 0 || coHarp.checked || coPiano.checked) renderChart()
     }
