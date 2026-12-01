@@ -33,7 +33,8 @@ Internal notes for working on the codebase. Not user-facing.
 | `src/instrument-glyphs.ts` | Pure draw functions for each fixed-instrument glyph (drum kit, piano, amp, timpani, mallet, generic rectangle). Each draws at (0, 0) in the current canvas frame and returns its `{ hw, hh, labelInside }` bounding box. No class — just stateless functions. |
 | `src/presets.ts` | The preset library, the Boosey & Hawkes notation parser (`parseOrchestraNotation`, `describeComposition`), and the orchestra-row builder (`buildOrchestraRows`). Self-contained: input shorthand → `Row[]`. |
 | `src/serializer.ts` | Persistence — JSON save/load, URL-hash encode/decode, PNG export. The hash encoder strips `backgroundImage` (too big for a URL) and reports back. |
-| `src/library.ts` | Browser-only chart library backed by IndexedDB (DB `stageplan`, stores `charts` and `folders`). Exposes CRUD: `listCharts/loadChart/saveChart/deleteChart/duplicateChart/renameChart/moveChart` and `listFolders/createFolder/deleteFolder`. Pure storage — no UI. |
+| `src/chart-file.ts` | Pure helpers for the Save / Save as / New flow: `fingerprint(config)` (has this chart changed?) and name suggestions. Unit-tested. |
+| `src/library.ts` | Browser-only chart library backed by IndexedDB (DB `stageplan`, stores `charts` and `folders`). Exposes CRUD: `listCharts/loadChart/createChart/updateChart/restorePrevious/deleteChart/duplicateChart/renameChart/moveChart` and `listFolders/createFolder/deleteFolder`. Pure storage — no UI. |
 | `src/main.ts` | The UI/glue. App state (`config`, history, drag tracking), event handlers, init, render loop trigger. The orchestration that ties everything together. |
 | `src/dom.ts` | All `document.getElementById` lookups. One file, organised by sidebar panel, so adding a new control means editing one obvious place. |
 | `index.html` | Sidebar markup (organised into three tabs — Setup / Edit / Export), modal markup, canvas element + undo/redo overlay. |
@@ -49,7 +50,7 @@ nested state):
 | **Setup** | Chart (title, layout, rows, flip/show-conductor/conductor-stand, **stage directions**, **show credit**), Preset Arrangements, Stage Background (incl. **Chart scale %**), Notes |
 | **Edit** | Rows, Edit chairs (Hide / Stand / Stool / Colour / Label / Instruments, each with its own contextual sub-panel), Numbers & labels (display toggles), Large / Fixed Instruments |
 | **Layout** | Per-row distance/span/nudge fine-tuning on the chart, default arc-range handles, Defaults (row spacing, arc range), reset buttons |
-| **Export** | Save JSON, Load JSON, Export PNG, Print/PDF, Copy share link |
+| **Export** | Print/PDF, Export PNG, Download backup file (JSON), Copy share link |
 
 The chart-scale / stage-directions / credit controls used to live in a
 separate "Advanced Layout" modal — that's gone; they're plain Setup controls
@@ -63,18 +64,25 @@ and `.tab-content.active` flips to flex.
 Undo and Redo live as **floating overlay buttons** in the top-left of
 the canvas area, not in any tab — they're always accessible.
 
+### File bar
+
+`.sidebar-pinned` (sticky, above the panels) holds the **file bar** and the
+tabs, so both stay in view while a panel scrolls. The file bar shows the
+chart's name (click to rename, or to save a chart that never has been), its
+status (*Not saved yet* / *Unsaved changes* / *Saved*, from `updateFileBar()`),
+and **Save**, **Save as…**, **New…** and **My charts**. See *Chart files* under
+Persistence for how it all works.
+
 ### Library drawer
 
-My Charts is **not** a tab — it's a left slide-in drawer (`#library-drawer`)
-opened by the "📁 My charts" button at the top of the sidebar, because the
-library sits *above* the individual chart (it's how you pick/manage which
-chart you're editing). It's a browser-only IndexedDB store with folders +
-per-chart actions (open / duplicate / rename / move / delete). Opening a
-chart or starting a new blank one closes the drawer; ✕, the backdrop, and
-Escape all close it. `openLibrary/closeLibrary` in `main.ts` toggle the
-`.open` class + backdrop. (Planned IA work: a "Labels" section in Edit will
-absorb the instrument labelling + seat-number/row-label toggles, and a new
-"Layout" tab will host per-row/per-chair geometry handles.)
+My charts is **not** a tab — it's a left slide-in drawer (`#library-drawer`)
+opened from the file bar. It only opens and organises charts (saving and New
+are in the file bar): folders, search, **Open backup file**, and per-chart
+open / rename / duplicate / restore previous version (⏪, only if there is one)
+/ move / delete. Names get their own line, since versions of one concert often
+differ only at the end. Opening a chart closes the drawer, as do ✕, the
+backdrop and Escape. `openLibrary/closeLibrary` in `main.ts` toggle the `.open`
+class + backdrop.
 
 ## View zoom/pan (screen-only)
 
@@ -282,6 +290,9 @@ early-returns while the inline chair-label editor has focus, and guards the
 plain-key shortcuts against INPUT/TEXTAREA/contentEditable targets.
 
 - **Cmd/Ctrl+Z**, **Cmd/Ctrl+Shift+Z / +Y** — undo / redo.
+- **Cmd/Ctrl+S**, **Cmd/Ctrl+Shift+S** — Save / Save as. A separate *capture-phase*
+  listener, so it also works while typing a chair label. It blurs and refocuses
+  the field being typed in first, because most only commit on blur.
 - **Cmd/Ctrl+1…4** — switch sidebar tab (calls the same `switchTab` the tab
   buttons use).
 - **Escape** — `cancelActiveDrag()` first (see below), then close
@@ -548,14 +559,60 @@ for any other silent-but-big action that deserves an undo reminder.
 
 ## Persistence
 
-- **Save JSON**: full `ChartConfig` including `backgroundImage` as a data URL. Survives anything.
-- **Share link**: `encodeToHash` (async) strips `backgroundImage` (URLs can't carry MB-scale data) **and all row/chair/instrument ids** (runtime identity only — incompressible UUID noise), deflates the JSON with the native `CompressionStream('deflate-raw')`, and base64**url**s the bytes under a `#2.` prefix (a symphony chart is ~900 chars vs ~24k under the old scheme). `decodeFromHash` (async) dispatches on the prefix — legacy v1 links (`btoa(encodeURIComponent(json))`, no prefix; '.' can't appear in btoa output) still decode — and regenerates fresh ids via `restoreIds`. Browsers without `CompressionStream` (pre-2023) fall back to *encoding* v1, which decodes everywhere. Returns `{ hash, strippedBackground }`; when stripped, the share-URL display appends a one-line warning telling the user to use Save JSON for full fidelity. The round-trip, legacy fallback, id regeneration and size bound are locked by `tests/serializer.test.ts`.
+### Chart files (Save / Save as / New)
+
+Saving to My charts is **explicit**; the autosave is only a safety net. (With
+save-on-every-edit, starting a new chart by editing an old one would overwrite
+the old one before you'd made a copy.) The state, all in `main.ts`:
+
+- `currentChartId` — the library entry being edited, or null if never saved.
+- `currentChartName` — its **name** (`SavedChart.title`), which is separate from
+  the printed **title** (`config.title`). It starts as the title; after that
+  only renaming changes it. Saving never does.
+- `baseline` — `fingerprint()` of the chart when last saved, opened or created.
+  `isDirty()` compares against it, so undoing back to the saved state counts as
+  saved. Fingerprints ignore ids, key order and undefined fields. **Any sidebar
+  field needs a default in `makeDefaultConfig`**: `readInputs()` writes every
+  field on any change, so one without a default makes untouched charts look
+  edited.
+- `savedTitle` — the title at that point. If it has changed, `saveCurrentChart`
+  asks whether this is a new chart or an update, once per title change.
+
+Rules to keep:
+
+- **Anything that replaces the chart on screen** calls `okToLeaveChart()` (Save /
+  Don't save / Cancel, only if dirty), then `openDocument()`. That clears the
+  undo history — otherwise undo pulls the old chart's contents into the new one,
+  and Save overwrites it with them. Load from the library *after* asking, since
+  the answer may save to it. `setConfig` alone is for changes within a chart.
+- **User actions on chart files** go through `runFileAction()`: one at a time,
+  with storage errors reported.
+- **Presets and custom orchestras** (`applyPreset`) ask *Start a new chart* or
+  *Replace this seating* when the chart is saved. Replacing keeps its title
+  unless one was typed. An untouched preset doesn't count as unsaved work.
+- **`updateChart` keeps the version it replaces** as `previous`, and
+  `restorePrevious` swaps the two, so a restore can be reversed. An unchanged
+  chart isn't rewritten, which would push the real previous version out. If
+  there isn't room for both, the new version is saved without `previous`.
+- **Library writes resolve when the transaction completes**, not when the
+  request succeeds: running out of storage can abort the commit afterwards.
+- **Share links** open as new, unsaved charts. The hash stays in the URL while
+  the chart is untouched (`showingShareLink`) and goes at the first edit or save
+  (`releaseShareLink`), so a refresh can't replace that work with the link's
+  version. A link that would replace unsaved work asks first, including one
+  pasted into an open tab (`hashchange`).
+- **Known gap**: tabs share one autosave slot, so a refresh can bring back
+  whichever tab wrote last. Charts saved to My charts aren't affected.
+
+### Formats and autosave
+
+- **Backup file** (`saveToJson`; "Download backup file" in Export, "Open backup file" in My charts): full `ChartConfig` including `backgroundImage` as a data URL. Survives anything.
+- **Share link**: `encodeToHash` (async) strips `backgroundImage` (URLs can't carry MB-scale data) **and all row/chair/instrument ids** (runtime identity only — incompressible UUID noise), deflates the JSON with the native `CompressionStream('deflate-raw')`, and base64**url**s the bytes under a `#2.` prefix (a symphony chart is ~900 chars vs ~24k under the old scheme). `decodeFromHash` (async) dispatches on the prefix — legacy v1 links (`btoa(encodeURIComponent(json))`, no prefix; '.' can't appear in btoa output) still decode — and regenerates fresh ids via `restoreIds`. Browsers without `CompressionStream` (pre-2023) fall back to *encoding* v1, which decodes everywhere. Returns `{ hash, strippedBackground }`; when stripped, the share-URL display appends a one-line warning telling the user to download a backup file for full fidelity. The round-trip, legacy fallback, id regeneration and size bound are locked by `tests/serializer.test.ts`.
 - **PNG export / Print**: rendered to **A4-landscape proportions** (`EXPORT_W`×`EXPORT_H`, 2100×1485 ≈ √2), not the screen-shaped on-screen canvas, so the chart auto-fills the page. PNG renders to a throwaway off-screen canvas; print re-renders the live canvas at that size in a `beforeprint` handler (and restores it in `afterprint`). Both suppress the instrument selection box **and pass `showGhosts: false`** so hidden/disabled seats leave no mark at all (the dashed ghost outline is an editing affordance only). The on-screen render passes `showGhosts: activeTab !== 'export'`, so the Export-tab preview is a faithful WYSIWYG of the output, while Setup/Edit/Layout keep ghosts visible and clickable. The print `@media` CSS then `object-fit: contain`s the now-A4 canvas onto the A4 page with no letterboxing.
-- **Autosave / unload guard**: the working chart is mirrored to `localStorage` on a 500ms debounce after every render (`scheduleAutosave`) and restored on the next launch (`restoreWorkingChart`), so a refresh or closed tab never loses work. `persistWorkingChart()` returns `'full' | 'partial' | 'failed'` — `partial` means the quota forced it to drop `backgroundImage` and keep the layout. The `beforeunload` handler flushes synchronously and then warns **only** when the result isn't `'full'`: with the autosave intact there is nothing to lose, so prompting on every close was pure noise. There is deliberately no "dirty since last explicit save" baseline any more — that only existed to feed the old always-on prompt.
+- **Working-chart autosave** (`stageplan_working_chart` in `localStorage`): mirrors the chart on screen plus its file state (`WorkingChart`) on a 500ms debounce after every render (`scheduleAutosave`), and restores it on the next launch. That's also when the file bar's status updates; the guards call `isDirty()` directly, so they're never out of date. `persistWorkingChart()` returns `'full' | 'partial' | 'failed'` — `partial` means the quota forced it to drop `backgroundImage` (`backgroundDropped`). After startup, `syncWithLibrary()` checks the restored chart against its library copy: it picks up a rename or deletion from another tab, resets `baseline`, and puts a dropped photo back (the next Save would otherwise wipe it from the saved chart). It doesn't hold up startup.
+- **Unload guard**: `beforeunload` flushes the autosave, then warns only if unsaved work would really be lost — never when the autosave kept everything, or when the chart has no unsaved changes and is in My charts.
 - **URL hash on load**: decoded by `decodeFromHash`, passed through `migrateConfig` (which merges in any newer default fields the saved config is missing).
-- **Malformed input is rejected, not absorbed.** `serializer.migrate()` throws unless the data is an object with a `rows` array, so a stray JSON file or a corrupt share link fails cleanly (the file loader shows "Could not load chart file."; `decodeFromHash` returns null → the default chart) instead of `migrateConfig` spreading garbage over the defaults.
-- **Working-chart autosave** (`stageplan_working_chart` in `localStorage`): a safety net distinct from the library. `scheduleAutosave()` (debounced 500ms, called from `renderChart`) mirrors `{ config, currentChartId }`; `restoreWorkingChart()` re-loads it at startup (priority: **URL hash > autosave > default**). On a quota error (big `backgroundImage`) it retries without the image so at least the layout survives. So a refresh / closed tab / slept laptop resumes where the user left off.
-- **Unsaved-changes guard**: `markSaved()` snapshots `JSON.stringify(config)` at every explicit Save / Load / New / library-open (NOT undo/redo — those are edits). A `beforeunload` handler flushes the autosave synchronously, then prompts only if the live config differs from that snapshot. Autosave is the real protection; this is the belt to its braces.
+- **Malformed input is rejected, not absorbed.** `serializer.migrate()` throws unless the data is an object with a `rows` array, so a stray JSON file or a corrupt share link fails cleanly (the file loader and `openSharedChart` each show a message, and the chart on screen stays) instead of `migrateConfig` spreading garbage over the defaults.
 
 ## About / intro modal
 
@@ -583,10 +640,10 @@ the actual tab/feature layout.
 - **`ChartConfig.straightRows`** counts straight rows from the *back*, not the front.
 - **Renderer caches `backgroundImage`** by src — if you swap the image data URL but keep the same string, it won't re-decode.
 - **Hit targets are stored on the Renderer instance** and reset every render. Don't call hitTest before the first render.
-- **`applyPreset` calls `history.push(config)` at the top.** Don't double-push in callers. The **Clear to blank rows** button (`#clear-preset-btn`) is the inverse: it resets `rows`/`instruments`/`layout`/`straightRows`/`arcRange`/`rowSpacing`/`flipped` to `makeDefaultConfig()` values (plain rows, no colours/labels/instruments) while leaving title, notes, background and conductor placement alone.
+- **`applyPreset` handles undo history itself** (a push when replacing, a cleared history for a new chart). Don't push in callers; pass extra instruments as `addExtras` so they're in the same undo step. The **Clear this chart's seating** button (`#clear-preset-btn`) is the inverse: it resets `rows`/`instruments`/`layout`/`straightRows`/`arcRange`/`rowSpacing`/`flipped` to `makeDefaultConfig()` values (plain rows, no colours/labels/instruments) while leaving title, notes, background and conductor placement alone.
 - **The advanced modal inputs and `readInputs()` must stay in sync.** Adding a new advanced setting means: update `types.ts`, `state.ts` defaults, `index.html` markup, the DOM ref + `readInputs` + `updateAllInputs` blocks in `main.ts`, and the change-listener loop in `bindEvents`.
 - **`tsconfig.json` sets `noEmit: true`.** Vite/esbuild does the actual transpile; the `tsc` in `npm run build` is a type-check only. Without `noEmit`, `tsc` dumps compiled `.js` next to every `.ts` in `src/`, and the dev server then serves those stale `.js` instead of transforming the live `.ts` — silently running old code. The `.js` files are gitignored (`src/*.js`); if you ever see them, delete them.
-- **`config` is module-global in main.ts.** Any wholesale replacement (load JSON, undo, redo, hash-load) goes through `setConfig(newConfig)`, which migrates, clears stale UI state, syncs the sidebar, and re-renders. In-place mutations (most user actions) just call `renderChart()` directly.
+- **`config` is module-global in main.ts.** Any wholesale replacement goes through `setConfig(newConfig)` (undo, redo), or `openDocument()`, which calls it, when a *different* chart is opened (see *Chart files*). `setConfig` migrates, clears stale UI state, syncs the sidebar, and re-renders. In-place mutations (most user actions) just call `renderChart()` directly.
 
 ## Sidebar ↔ config bindings
 

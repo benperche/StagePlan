@@ -16,8 +16,10 @@ interface DialogButton {
   primary?: boolean
   danger?: boolean
   disabled?: boolean
-  /** Show as a full-width choice above the button row, with this explanation. */
+  /** An explanation under the label. */
   detail?: string
+  /** List full-width above the button row instead of in it. */
+  stacked?: boolean
 }
 
 interface DialogSpec {
@@ -79,7 +81,7 @@ function openDialog(spec: DialogSpec): Promise<{ button: string; text: string }>
 
     const choices = document.createElement('div')
     choices.className = 'dialog-choices'
-    if (spec.buttons.some(b => b.detail)) card.appendChild(choices)
+    if (spec.buttons.some(b => b.stacked)) card.appendChild(choices)
 
     const actions = document.createElement('div')
     actions.className = 'row-controls modal-actions'
@@ -108,7 +110,7 @@ function openDialog(spec: DialogSpec): Promise<{ button: string; text: string }>
       if (b.primary) btn.classList.add('primary')
       if (b.danger) btn.classList.add('danger')
       btn.addEventListener('click', () => finish(b.value))
-      ;(b.detail ? choices : actions).appendChild(btn)
+      ;(b.stacked ? choices : actions).appendChild(btn)
     }
 
     const onKey = (e: KeyboardEvent) => {
@@ -188,18 +190,22 @@ export interface Choice<T extends string> {
   primary?: boolean
   danger?: boolean
   disabled?: boolean
-  /** Adds an explanation, and lists the choice full-width. */
+  /** An explanation under the label. */
   detail?: string
 }
 
-/** Pick one of several options. Resolves null when cancelled. */
+/**
+ * Pick one of several options. Resolves null when cancelled. Up to two plain
+ * choices sit in the button row; more, or any with a detail, are listed.
+ */
 export function showChoice<T extends string>(
   message: string, choices: Choice<T>[], opts: { title?: string } = {},
 ): Promise<T | null> {
+  const stacked = choices.length > 2 || choices.some(c => c.detail)
   return openDialog({
     title: opts.title,
     message,
-    buttons: [{ label: 'Cancel', value: '' }, ...choices],
+    buttons: [{ label: 'Cancel', value: '' }, ...choices.map(c => ({ ...c, stacked }))],
     cancelValue: '',
   }).then(r => (r.button === '' ? null : r.button as T))
 }

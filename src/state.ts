@@ -1,4 +1,5 @@
 import type { ChartConfig, Row, Chair, FixedInstrument, InstrumentType } from './types'
+import { RISER_STEP_HEIGHT_DEFAULT } from './section-layout'
 
 export const DEFAULT_CHAIR_COLOR = '#e8e8e8'
 
@@ -54,6 +55,13 @@ export function makeDefaultConfig(): ChartConfig {
     showStageDirections: false,
     chartScale: 1,
     backgroundFit: 'contain',
+    // Optional in the schema, but the sidebar writes all of these on any change
+    // (readInputs). Filled in here, and so on every chart opened (migrateConfig),
+    // so that doesn't make an otherwise untouched chart look edited. Any new
+    // sidebar field needs a default here too.
+    titleGap: 0,
+    showSummary: true,
+    riserStepHeight: RISER_STEP_HEIGHT_DEFAULT,
   }
 }
 
@@ -156,6 +164,11 @@ export class History {
   // that pushed history and was then cancelled (Escape mid-drag, a palette
   // drop released off the chart), which should leave no trace either way.
   discardLast() { this.past.pop() }
+
+  // Forget everything. Called when a different chart is opened, so undo can't
+  // pull the last chart's contents into this one (which Save would then write
+  // over it).
+  clear() { this.past = []; this.future = [] }
 
   canUndo() { return this.past.length > 0 }
   canRedo() { return this.future.length > 0 }

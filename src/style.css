@@ -39,7 +39,6 @@ body {
   gap: 4px;
 }
 
-/* "My charts" drawer opener at the top of the sidebar */
 .sidebar-top {
   display: flex;
   flex-direction: column;
@@ -64,18 +63,51 @@ body {
   color: var(--text-muted);
 }
 .about-btn:hover { border-color: var(--accent); color: var(--accent); }
-.library-open-btn {
-  align-self: flex-start;
-  font-size: 12px;
-  padding: 5px 10px;
+/* File bar + tabs: stay put while the panel below scrolls. Full-bleed (the
+   negative margins cancel the sidebar's padding) so nothing shows beside it. */
+.sidebar-pinned {
+  position: sticky;
+  top: -16px;            /* pin to the very top, over the sidebar's top padding */
+  z-index: 5;
+  flex: none;
+  margin: 0 -14px;
+  padding: 8px 14px 0;
+  background: var(--sidebar-bg);
+}
+.file-bar {
+  margin-bottom: 6px;
+  padding: 7px 8px 8px;
   background: #fff;
   border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.file-bar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.file-name-btn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 1px 4px;
+  border: none;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 600;
   color: var(--text);
 }
-.library-open-btn:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-}
+.file-name-btn:hover { background: rgba(0, 0, 0, 0.05); }
+#file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-name-pen { flex: none; font-weight: 400; color: var(--text-muted); }
+.file-status { flex: none; font-size: 11px; color: var(--text-muted); }
+.file-status.unsaved { color: #b45309; }
+.file-status.unsaved::before { content: '● '; font-size: 8px; vertical-align: 1px; }
+.file-bar-actions { display: grid; grid-template-columns: 1fr 1.25fr 1fr 1.35fr; gap: 4px; }
+.file-bar-actions button { min-width: 0; padding: 5px 2px; font-size: 12px; white-space: nowrap; }
 
 /* Library drawer — slides in from the left over everything else */
 .drawer-backdrop {
@@ -1109,7 +1141,7 @@ kbd {
 }
 /* Full-width options, each with a line explaining it (showChoice). */
 .dialog-choices { display: flex; flex-direction: column; gap: 8px; }
-.dialog-choices button { width: 100%; padding: 9px 12px; text-align: left; font-weight: 600; }
+.dialog-choices button { width: 100%; padding: 9px 12px; text-align: left; font-weight: 600; white-space: normal; }
 .dialog-choice-detail {
   display: block;
   margin-top: 2px;
@@ -1579,8 +1611,11 @@ body:not(.marquee-capable) .marquee-hint { display: none; }
 }
 .lib-folder-delete:hover { color: #c00; background: transparent; }
 
+/* The name gets a line to itself: versions of one concert often differ only at
+   the end of the name, which sharing a line with the buttons would cut off. */
 .lib-chart-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   padding: 4px 8px 4px 22px;
@@ -1590,7 +1625,7 @@ body:not(.marquee-capable) .marquee-hint { display: none; }
 }
 .lib-chart-row.current { background: #eff6ff; }
 .lib-chart-open {
-  flex: 1;
+  flex: 1 0 100%;
   text-align: left;
   border: none;
   background: transparent;
@@ -1598,13 +1633,14 @@ body:not(.marquee-capable) .marquee-hint { display: none; }
   font-size: 12px;
   color: var(--text);
   cursor: pointer;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
   border-radius: 3px;
 }
 .lib-chart-open:hover { background: rgba(0, 0, 0, 0.04); color: var(--accent); }
 .lib-chart-date {
+  margin-right: auto;
+  padding-left: 4px;
   color: var(--text-muted);
   font-size: 10px;
   white-space: nowrap;
@@ -1662,18 +1698,10 @@ body:not(.marquee-capable) .marquee-hint { display: none; }
     min-width: 0;
     flex: 1 1 auto;
     min-height: 0;        /* let it shrink inside the column so it scrolls */
-    padding-top: 0;       /* moved onto .sidebar-top so the tab bar can pin */
+    padding-top: 0;       /* moved onto .sidebar-top so the pinned bar can sit flush */
   }
   .sidebar-top { padding-top: 14px; }
-
-  /* Keep the tabs reachable while a long panel scrolls underneath. */
-  .tab-bar {
-    position: sticky;
-    top: 0;
-    z-index: 5;
-    background: var(--sidebar-bg);
-    padding-top: 8px;
-  }
+  .sidebar-pinned { top: 0; padding-top: 6px; }
 
   /* Slightly tighter header so the chart preview gets more height. */
   #sidebar h1 { font-size: 16px; }

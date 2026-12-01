@@ -13,6 +13,16 @@ describe('History', () => {
     expect(h.redo(undone)!.title).toBe('After')
   })
 
+  it('clear forgets both undo and redo', () => {
+    const h = new History()
+    h.push(makeDefaultConfig())
+    h.push(makeDefaultConfig())
+    h.undo(makeDefaultConfig())
+    h.clear()
+    expect(h.canUndo()).toBe(false)
+    expect(h.canRedo()).toBe(false)
+  })
+
   it('discardLast drops the newest entry without making it redoable', () => {
     // A cancelled gesture (Escape mid-drag, palette drop off the chart)
     // pushed history and then restored its snapshot itself.

@@ -8,7 +8,8 @@ import {
 } from './presets'
 import { saveToJson, loadFromJson, encodeToHash, decodeFromHash, exportToPng } from './serializer'
 import * as library from './library'
-import { showAlert, showConfirm, showPrompt } from './dialog'
+import { showAlert, showConfirm, showPrompt, showChoice, isDialogOpen } from './dialog'
+import { UNTITLED, fingerprint, isNameTaken, suggestSaveAsName, uniqueName } from './chart-file'
 import { showContextMenu, closeContextMenu, contextMenuOpen, type MenuItem } from './context-menu'
 import type { ChartConfig, InstrumentType, Chair, FixedInstrument } from './types'
 import { RISER_PAD_MAX, ROW_SPACING_DEFAULT, computeRowRadii } from './section-layout'
@@ -413,7 +414,7 @@ import {
   resetPositionBtn, resetLayoutBtn, tidySectionsBtn, layoutRowList, addRowBtn, removeLastRowBtn, saveBtn,
   loadInput, exportPngBtn, printBtn, shareLinkBtn, shareUrlDisplay, presetSelect, applyPresetBtn, clearPresetBtn,
   libraryDrawer, libraryBackdrop, libraryOpenBtn, libraryCloseBtn,
-  libraryCurrentTitle, librarySaveBtn, libraryNewChartBtn, libraryNewFolderBtn,
+  fileName, fileNameBtn, fileStatus, fileSaveBtn, fileSaveAsBtn, fileNewBtn, libraryNewFolderBtn,
   librarySearch, libraryList,
   customOrchestraBtn, customOrchestraModal, customOrchestraTitle, customOrchestraNotation,
   customOrchestraPreview, customOrchestraApply, customOrchestraCancel,
@@ -435,27 +436,44 @@ import {
 // --- Init ---
 
 async function init() {
-  if (location.hash) {
-    // An explicit shared-chart link wins over anything else. (Async because
-    // the current hash format inflates via DecompressionStream.)
-    const loaded = await decodeFromHash(location.hash)
-    if (loaded) config = loaded
-  } else {
-    // Otherwise pick up where the last session left off (autosave safety net).
-    const restored = restoreWorkingChart()
-    if (restored) {
-      config = restored.config
-      currentChartId = restored.currentChartId
-    }
+  // (Async because the current hash format inflates via DecompressionStream.)
+  const shared = location.hash ? await decodeFromHash(location.hash) : null
+
+  // Pick up where the last session left off (autosave safety net)…
+  const restored = restoreWorkingChart()
+  if (restored) {
+    config = restored.config
+    currentChartId = restored.currentChartId
+    currentChartName = restored.name
   }
   migrateConfig(config)
+  savedTitle = restored?.savedTitle ?? config.title
+  baseline = !restored ? fingerprint(config)
+    : restored.dirty === false ? fingerprint(config)
+    : restored.baseline ?? (restored.currentChartId ? '' : fingerprint(makeDefaultConfig()))
+
+  // …unless this is a share link. If that would replace unsaved work, show the
+  // work first and ask (below, once the UI is up).
+  const askAboutShared = shared !== null && isDirty()
+  if (shared && !askAboutShared) {
+    config = shared
+    migrateConfig(config)
+    currentChartId = null
+    currentChartName = null
+    markSaved()
+    showingShareLink = true
+  }
 
   populatePresets()
   updateAllInputs()
+  updateFileBar()
   renderInspector()
   bindEvents()
   maybeShowIntro()
   localiseShortcutKeys()
+  if (askAboutShared) runFileAction(() => openSharedChart(shared))
+  else if (location.hash && !shared) runFileAction(() => openSharedChart(null))
+  void syncWithLibrary(restored?.backgroundDropped === true)
   // setConfig isn't usable here yet (bindEvents hasn't wired things up
   // until after this returns). The default/hash-loaded path is the one
   // case where we mutate config in place and then sync everything below.
@@ -495,9 +513,19 @@ function maybeShowIntro() {
 // separate safety net for the chart currently on screen. We mirror it to
 // localStorage on a short debounce after every render, and restore it on the
 // next launch, so a refresh / closed tab / slept laptop never silently loses
-// unsaved work. The library id rides along so a restored chart still Saves in
-// place. Best-effort throughout — storage can be full or blocked.
+// unsaved work. Which library chart it is (and whether it has unsaved changes)
+// rides along, so a restored chart still Saves in place. Best-effort
+// throughout — storage can be full or blocked.
 const WORKING_KEY = 'stageplan_working_chart'
+interface WorkingChart {
+  config: ChartConfig
+  currentChartId: string | null
+  name: string | null
+  savedTitle?: string        // these three are absent in older autosaves
+  baseline?: string
+  dirty?: boolean
+  backgroundDropped?: boolean   // the photo didn't fit (see syncWithLibrary)
+}
 let autosaveTimer: number | undefined
 function scheduleAutosave() {
   clearTimeout(autosaveTimer)
@@ -507,32 +535,70 @@ function scheduleAutosave() {
 // reads this: if everything is safely mirrored there's nothing to warn about.
 type AutosaveResult = 'full' | 'partial' | 'failed'
 function persistWorkingChart(): AutosaveResult {
+  const dirty = isDirty()
+  updateFileBar(dirty)
+  const working: WorkingChart = {
+    config, currentChartId, name: currentChartName, savedTitle, baseline, dirty,
+  }
   try {
-    localStorage.setItem(WORKING_KEY, JSON.stringify({ config, currentChartId }))
+    localStorage.setItem(WORKING_KEY, JSON.stringify(working))
     return 'full'
   } catch {
     // Usually the quota, blown by a large background image. Retry without it so
     // at least the layout survives — better than losing everything.
     try {
       const { backgroundImage: _omit, ...rest } = config
-      localStorage.setItem(WORKING_KEY, JSON.stringify({ config: rest, currentChartId }))
+      localStorage.setItem(WORKING_KEY, JSON.stringify({ ...working, config: rest, backgroundDropped: true }))
       return 'partial'   // layout kept, background photo lost
     } catch { return 'failed' }   // storage unavailable — nothing kept
   }
 }
-function restoreWorkingChart(): { config: ChartConfig; currentChartId: string | null } | null {
+function restoreWorkingChart(): WorkingChart | null {
   try {
     const raw = localStorage.getItem(WORKING_KEY)
     if (!raw) return null
-    const parsed = JSON.parse(raw) as { config?: unknown; currentChartId?: unknown }
+    const w = JSON.parse(raw) as Partial<WorkingChart>
     // Same shape guard as the file/hash loaders — ignore anything corrupt.
-    if (!parsed.config || typeof parsed.config !== 'object' ||
-        !Array.isArray((parsed.config as { rows?: unknown }).rows)) return null
+    if (!w.config || typeof w.config !== 'object' || !Array.isArray(w.config.rows)) return null
+    const str = (v: unknown) => (typeof v === 'string' ? v : undefined)
     return {
-      config: parsed.config as ChartConfig,
-      currentChartId: typeof parsed.currentChartId === 'string' ? parsed.currentChartId : null,
+      config: w.config,
+      currentChartId: str(w.currentChartId) ?? null,
+      name: str(w.name) ?? null,
+      savedTitle: str(w.savedTitle),
+      baseline: str(w.baseline),
+      dirty: typeof w.dirty === 'boolean' ? w.dirty : undefined,
+      backgroundDropped: w.backgroundDropped === true,
     }
   } catch { return null }
+}
+
+// After a restore, check the chart against its library copy: it may have been
+// renamed or deleted in another tab, and it's the true reference for "unsaved
+// changes". Runs after the UI is up, so slow or blocked storage can't hold up
+// startup.
+async function syncWithLibrary(backgroundDropped: boolean) {
+  const id = currentChartId
+  if (!id) return
+  let record: library.SavedChart | undefined
+  try { record = await library.loadChart(id) } catch { return }
+  if (currentChartId !== id) return   // something else was opened meanwhile
+  if (!record) {
+    currentChartId = null
+    baseline = ''   // the only copy left is the one on screen
+  } else {
+    currentChartName = record.title
+    // A photo too big for the autosave is lost on refresh, and the next Save
+    // would then wipe it from the saved chart too. Put the saved one back.
+    if (backgroundDropped && !config.backgroundImage && record.config.backgroundImage) {
+      config.backgroundImage = record.config.backgroundImage
+      updateAllInputs()
+    }
+    savedTitle = record.config.title
+    baseline = savedFingerprint(record.config)
+  }
+  renderChart()
+  updateFileBar()
 }
 
 
@@ -547,7 +613,8 @@ function migrateConfig(c: ChartConfig) {
 }
 
 /**
- * Swap the entire `config` for a new one (undo, redo, load JSON, hash-load)
+ * Swap the entire `config` for a new one (undo, redo, a restored drag) — use
+ * openDocument() instead when opening a different chart —
  * and run the bookkeeping every replacement needs: schema migration, clear
  * the instrument selection that no longer refers to anything valid, push the
  * new state to the sidebar, and re-render the canvas. Use this any time the
@@ -563,18 +630,277 @@ function setConfig(newConfig: ChartConfig) {
   renderChart()
 }
 
-// --- Library state ---
-// The id of the chart currently loaded from the browser library, or null
-// if the user is editing an unsaved/fresh chart. Used by the Save button
-// to decide between "update in place" and "create new entry".
-let currentChartId: string | null = null
-let librarySearchText = ''
-const LIBRARY_ERROR = "Couldn't reach the chart library — your browser may be blocking local storage. Use Save JSON in the Export tab to keep this chart."
+// --- The current chart file ---
+//
+// Saving to My charts is explicit, with the autosave above as the safety net.
+// (Not "every edit saves": starting a new chart by editing an old one would
+// then overwrite the old one before you'd thought to make a copy.)
+//
+// A chart's NAME (what My charts lists) and its TITLE (config.title, printed on
+// the chart) are separate. The name starts as the title, then changes only by
+// renaming.
 
-function updateLibraryCurrentTitle() {
-  libraryCurrentTitle.textContent = currentChartId
-    ? `My Charts — Editing "${config.title}"`
-    : 'My Charts'
+// The My charts entry being edited, or null if this chart was never saved.
+let currentChartId: string | null = null
+// Its name. Can outlive the id (the entry was deleted), as a name to suggest.
+let currentChartName: string | null = null
+// fingerprint() of the chart as last saved, opened or created. Anything else
+// on screen counts as unsaved changes; '' never matches.
+let baseline = ''
+// config.title at that point, so Save can tell when it's been changed.
+let savedTitle = ''
+// True while showing an unedited shared chart, with its link still in the URL.
+let showingShareLink = false
+
+let librarySearchText = ''
+const LIBRARY_ERROR = "Couldn't save to or read from My charts — your browser may be blocking storage, or it may be full. To keep this chart, use Download backup file in the Export tab."
+
+function isDirty(): boolean {
+  return fingerprint(config) !== baseline
+}
+
+// Fingerprint of a stored config as it would look once opened: older charts
+// gain newer schema fields then, which shouldn't read as edits.
+function savedFingerprint(saved: ChartConfig): string {
+  const c = cloneConfig(saved)
+  migrateConfig(c)
+  return fingerprint(c)
+}
+
+function chartDisplayName(): string {
+  return currentChartName ?? (config.title.trim() || UNTITLED)
+}
+
+// Record that `saved` (default: what's on screen) is safely kept.
+function markSaved(saved: ChartConfig = config) {
+  baseline = fingerprint(saved)
+  savedTitle = saved.title
+  updateFileBar()
+}
+
+function updateFileBar(dirty = isDirty()) {
+  const name = chartDisplayName()
+  fileName.textContent = name
+  fileNameBtn.title = currentChartId ? `Rename “${name}”` : 'Save this chart and give it a name'
+  fileStatus.textContent = !currentChartId ? 'Not saved yet' : dirty ? 'Unsaved changes' : 'Saved'
+  fileStatus.classList.toggle('unsaved', dirty || !currentChartId)
+  fileSaveBtn.classList.toggle('primary', dirty || !currentChartId)
+}
+
+// Run something the user asked for that reads or writes chart files: one at a
+// time (they await storage and dialogs, so two could interleave), with storage
+// failures reported.
+let fileActionRunning = false
+function runFileAction(action: () => Promise<unknown>) {
+  if (fileActionRunning) return
+  fileActionRunning = true
+  action()
+    .catch(() => showAlert(LIBRARY_ERROR, { title: 'My charts' }))
+    .finally(() => { fileActionRunning = false })
+}
+
+// Put a different chart on screen. Callers check okToLeaveChart() first. Undo
+// history goes with the old chart: undoing into it here would put its contents
+// in this chart, and Save would then overwrite this one with them.
+function openDocument(newConfig: ChartConfig, id: string | null = null, name: string | null = null) {
+  history.clear()
+  selectedChairs = []
+  closeChairLabelEditor()
+  presetSelect.value = ''
+  currentChartId = id
+  currentChartName = name
+  setConfig(newConfig)
+  markSaved()
+  showingShareLink = false
+  clearShareHash()
+  persistWorkingChart()
+}
+
+// Ask about unsaved changes before something replaces the chart on screen.
+// `before` finishes the sentence "Save it before …". False = don't go ahead.
+async function okToLeaveChart(before: string): Promise<boolean> {
+  if (!isDirty()) return true
+  const name = chartDisplayName()
+  const choice = await showChoice(
+    currentChartId
+      ? `“${name}” has unsaved changes. Save them before ${before}?`
+      : `“${name}” hasn’t been saved. Save it before ${before}?`,
+    [
+      { value: 'discard', label: 'Don’t save' },
+      { value: 'save', label: 'Save', primary: true },
+    ],
+    { title: 'Save changes?' })
+  if (choice === 'save') return saveCurrentChart()
+  return choice === 'discard'
+}
+
+// Ask for a chart name, checking before giving two charts the same one.
+async function askChartName(
+  initial: string, taken: string[], opts: { title: string; message: string; okLabel: string },
+): Promise<string | null> {
+  let name = initial
+  for (;;) {
+    const answer = await showPrompt(opts.message, name, { title: opts.title, okLabel: opts.okLabel })
+    if (answer === null) return null
+    name = answer || UNTITLED
+    if (!isNameTaken(name, taken)) return name
+    if (await showConfirm(
+      `You already have a chart called “${name}”. Nothing will be replaced, but you’ll have two with the same name.`,
+      { title: 'Name already used', confirmLabel: 'Use it anyway', cancelLabel: 'Change name' })) return name
+  }
+}
+
+// Save. Returns true once the chart is safely kept (false = cancelled).
+async function saveCurrentChart(): Promise<boolean> {
+  if (!currentChartId) return saveChartAs()
+  const existing = await library.loadChart(currentChartId)
+  if (!existing) {   // deleted in another tab: save it afresh
+    currentChartId = null
+    return saveChartAs()
+  }
+  // A new title often means this is becoming a different chart, and saving
+  // would overwrite the old one. Asked once per title change.
+  if (config.title.trim() !== savedTitle.trim()) {
+    const choice = await showChoice(
+      `You changed the title from “${savedTitle.trim() || 'blank'}” to “${config.title.trim() || 'blank'}”.`,
+      [
+        { value: 'new', label: 'Save as a new chart…', primary: true,
+          detail: `Keeps “${existing.title}” as it was last saved.` },
+        { value: 'update', label: 'Update the existing chart',
+          detail: `Saves over “${existing.title}” in My charts.` },
+      ],
+      { title: 'Is this a new chart?' })
+    if (choice === null) return false
+    if (choice === 'new') return saveChartAs()
+  }
+  const snapshot = cloneConfig(config)
+  // Don't rewrite an identical version: it would push out the previous one.
+  if (fingerprint(snapshot) === savedFingerprint(existing.config)) {
+    currentChartName = existing.title
+    markSaved(snapshot)
+    showToast(`“${existing.title}” is already saved`)
+  } else {
+    const result = await library.updateChart(existing.id, snapshot)
+    if (result === 'missing') {
+      currentChartId = null
+      return saveChartAs()
+    }
+    currentChartName = existing.title
+    markSaved(snapshot)
+    showToast(result === 'saved' ? `Saved “${existing.title}”`
+      : `Saved “${existing.title}” — there wasn’t room to keep the previous version too`)
+  }
+  afterSave()
+  return true
+}
+
+// Save as: store what's on screen as a new chart and carry on editing that
+// one. The chart it came from stays exactly as it was last saved. Also how a
+// chart gets saved (and named) for the first time.
+async function saveChartAs(): Promise<boolean> {
+  const charts = await library.listCharts()
+  const taken = charts.map(c => c.title)
+  const from = charts.find(c => c.id === currentChartId)
+  const name = from
+    ? await askChartName(suggestSaveAsName(from.title, config.title, savedTitle, taken), taken,
+      { title: 'Save as', message: `Name for the new chart (“${from.title}” stays as it was last saved):`, okLabel: 'Save' })
+    : await askChartName(uniqueName(chartDisplayName(), taken), taken,
+      { title: 'Save chart', message: 'Name for this chart in My charts:', okLabel: 'Save' })
+  if (name === null) return false
+  const snapshot = cloneConfig(config)
+  currentChartId = await library.createChart(name, from?.folder ?? '', snapshot)
+  currentChartName = name
+  markSaved(snapshot)
+  showToast(from ? `Saved as “${name}” — you’re now editing this one` : `Saved “${name}”`)
+  afterSave()
+  return true
+}
+
+function afterSave() {
+  releaseShareLink()
+  persistWorkingChart()
+  if (isLibraryOpen()) void renderLibrary()
+}
+
+async function renameChart(id: string) {
+  const charts = await library.listCharts()
+  const chart = charts.find(c => c.id === id)
+  if (!chart) return
+  const others = charts.filter(c => c.id !== id).map(c => c.title)
+  const name = await askChartName(chart.title, others, {
+    title: 'Rename chart', okLabel: 'Rename',
+    message: 'Name in My charts (the title printed on the chart doesn’t change):',
+  })
+  if (name === null || name === chart.title) return
+  await library.renameChart(id, name)
+  if (id === currentChartId) {
+    currentChartName = name
+    persistWorkingChart()
+  }
+  if (isLibraryOpen()) await renderLibrary()
+}
+
+async function newChart() {
+  const choice = await showChoice('What would you like to start from?', [
+    { value: 'blank', label: 'Blank chart', detail: 'Plain rows to set up however you like.' },
+    { value: 'preset', label: 'Preset…', detail: PRESETS.map(p => p.name).join(', ') + '.' },
+    { value: 'orchestra', label: 'Custom orchestra…', detail: 'Built from the number of players in each section.' },
+    currentChartId
+      ? { value: 'copy', label: 'Copy of this chart…',
+          detail: `Same as Save as. “${chartDisplayName()}” stays as it was last saved.` }
+      : { value: 'copy', label: 'Copy of this chart…', disabled: true,
+          detail: 'Save this chart first, then you can copy it.' },
+  ], { title: 'New chart' })
+  if (choice === 'blank') {
+    if (await okToLeaveChart('starting a new chart')) openDocument(makeDefaultConfig())
+  } else if (choice === 'preset') {
+    const id = await showChoice('Choose a preset:',
+      PRESETS.map(p => ({ value: p.id, label: p.name })), { title: 'New chart from a preset' })
+    const preset = PRESETS.find(p => p.id === id)
+    if (preset) await applyPreset(preset, { asNew: true })
+  } else if (choice === 'orchestra') {
+    openCustomModal(true)
+  } else if (choice === 'copy') {
+    await saveChartAs()
+  }
+}
+
+// The custom orchestra window, opened from Setup or from New (where it always
+// makes a new chart). Assigned in bindEvents, where its controls live.
+let openCustomModal: (asNew: boolean) => void = () => {}
+
+// --- Share links ---
+
+function clearShareHash() {
+  // (window.history — plain `history` here is the undo stack.)
+  if (location.hash) window.history.replaceState(null, '', location.pathname + location.search)
+}
+
+// A share link stays in the address bar while its chart is untouched, so it
+// can still be copied. From the first edit or save it has to go, or refreshing
+// would load the link again in place of that work. (If the autosave can't hold
+// the edits, the link is at least something to come back to, so keep it.)
+function releaseShareLink() {
+  if (!showingShareLink) return
+  showingShareLink = false
+  if (persistWorkingChart() !== 'failed') clearShareHash()
+}
+
+// Open a decoded share link as a new, unsaved chart. null = it didn't decode.
+async function openSharedChart(shared: ChartConfig | null) {
+  if (!shared) {
+    clearShareHash()
+    await showAlert('That share link couldn’t be opened. It may be incomplete, so try copying it again.', { title: 'Share link' })
+    return
+  }
+  const hash = location.hash
+  if (!await okToLeaveChart('opening the shared chart')) {
+    clearShareHash()
+    return
+  }
+  openDocument(shared)
+  window.history.replaceState(null, '', location.pathname + location.search + hash)
+  showingShareLink = true
 }
 
 // --- Library drawer open/close ---
@@ -611,6 +937,7 @@ function renderChart() {
   redoBtn.disabled = !history.canRedo()
   renderTally()
   scheduleAutosave()   // debounced mirror to localStorage; cheap to call often
+  if (showingShareLink && isDirty()) releaseShareLink()   // first edit to a shared chart
   // Keep the Layout tab's per-row boxes in sync with the geometry the render
   // just produced (renderer.layoutRows). A row-handle / default-arc drag is the
   // only kind that changes those numbers, so it gets a lightweight in-place
@@ -797,6 +1124,10 @@ function fmtDate(t: number): string {
   return d.toLocaleDateString(undefined, { day: '2-digit', month: 'short' })
 }
 
+function fmtDateTime(t: number): string {
+  return new Date(t).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
+}
+
 function escapeText(s: string): string {
   return s.replace(/[&<>"']/g, c =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!))
@@ -814,17 +1145,16 @@ async function renderLibrary() {
     [charts, folders] = await Promise.all([library.listCharts(), library.listFolders()])
   } catch {
     // IndexedDB can be unavailable (private browsing, locked-down browser).
-    libraryList.innerHTML = '<p class="lib-empty">⚠ Your browser blocked local storage, so the chart library isn\'t available here. You can still use <strong>Save JSON</strong> / <strong>Load JSON</strong> in the Export tab.</p>'
+    libraryList.innerHTML = '<p class="lib-empty">⚠ Your browser blocked local storage, so the chart library isn\'t available here. You can still use <strong>Download backup file</strong> in the Export tab, and <strong>Open backup file</strong> above.</p>'
     return
   }
-  updateLibraryCurrentTitle()
 
   // Filter by search text
   const q = librarySearchText.trim().toLowerCase()
   const visible = q ? charts.filter(c => c.title.toLowerCase().includes(q)) : charts
 
   if (charts.length === 0 && folders.length === 0) {
-    libraryList.innerHTML = '<p class="lib-empty">No saved charts yet. Click "Save current chart" above.</p>'
+    libraryList.innerHTML = '<p class="lib-empty">No saved charts yet. Close this and press Save to keep the chart you’re working on.</p>'
     return
   }
 
@@ -860,6 +1190,7 @@ async function renderLibrary() {
         <span class="lib-chart-date">${fmtDate(c.updatedAt)}</span>
         <button class="lib-chart-action" data-lib-action="rename" data-id="${c.id}" title="Rename">✏️</button>
         <button class="lib-chart-action" data-lib-action="duplicate" data-id="${c.id}" title="Duplicate">📋</button>
+        ${c.previous ? `<button class="lib-chart-action" data-lib-action="restore" data-id="${c.id}" title="Restore previous version (saved ${fmtDateTime(c.previous.savedAt)})">⏪</button>` : ''}
         <button class="lib-chart-action" data-lib-action="move" data-id="${c.id}" title="Move to folder">📁</button>
         <button class="lib-chart-action danger" data-lib-action="delete" data-id="${c.id}" title="Delete">🗑</button>
       </div>`)
@@ -871,22 +1202,31 @@ async function renderLibrary() {
 
 async function handleLibraryAction(action: string, id: string | null, folder: string | null) {
   if (action === 'open' && id) {
-    const chart = await library.loadChart(id)
-    if (!chart) return
-    setConfig(chart.config)
-    currentChartId = id
-    updateLibraryCurrentTitle()
+    if (id !== currentChartId) {
+      if (!await okToLeaveChart('opening another chart')) return
+      const chart = await library.loadChart(id)
+      if (!chart) { await renderLibrary(); return }   // deleted in another tab
+      openDocument(chart.config, id, chart.title)
+    }
     closeLibrary()
     return
   }
   if (action === 'rename' && id) {
+    await renameChart(id)
+    return
+  }
+  if (action === 'restore' && id) {
     const chart = await library.loadChart(id)
-    if (!chart) return
-    const next = await showPrompt('Rename chart:', chart.title, { title: 'Rename chart', okLabel: 'Rename' })
-    if (next === null || !next.trim()) return
-    await library.renameChart(id, next.trim())
-    if (id === currentChartId) config.title = next.trim()
-    updateAllInputs()
+    if (!chart?.previous) return
+    const isCurrent = id === currentChartId
+    const losesEdits = isCurrent && isDirty()
+    if (!await showConfirm(
+      `Go back to the version of “${chart.title}” saved ${fmtDateTime(chart.previous.savedAt)}? `
+      + 'The version it replaces is kept, so you can switch back the same way.'
+      + (losesEdits ? '\n\nYou also have unsaved changes to this chart, which will be lost. To keep them, cancel and use Save as first.' : ''),
+      { title: 'Restore previous version', confirmLabel: 'Restore', danger: losesEdits })) return
+    const restored = await library.restorePrevious(id)
+    if (restored && isCurrent) openDocument(restored.config, id, restored.title)
     await renderLibrary()
     return
   }
@@ -914,8 +1254,10 @@ async function handleLibraryAction(action: string, id: string | null, folder: st
     if (!chart) return
     if (!await showConfirm(`Delete "${chart.title}"? This cannot be undone.`, { title: 'Delete chart', confirmLabel: 'Delete', danger: true })) return
     await library.deleteChart(id)
-    if (currentChartId === id) currentChartId = null
-    updateLibraryCurrentTitle()
+    if (currentChartId === id) {
+      currentChartId = null   // still on screen, but no longer in My charts
+      persistWorkingChart()
+    }
     await renderLibrary()
     return
   }
@@ -1810,27 +2152,64 @@ function populatePresets() {
   })
 }
 
-function applyPreset(preset: Preset) {
+// Fill a chart from a preset (or a generated orchestra) — a new chart, or the
+// one on screen. Once a chart is saved, "Apply" is ambiguous (people also reach
+// for presets to start something new, and the next Save would overwrite the
+// old chart), so ask. Returns false if cancelled.
+async function applyPreset(preset: Preset, opts: {
+  asNew?: boolean            // don't ask: start a new chart
+  title?: string             // a title the user typed, used either way
+  addExtras?: () => void     // add instruments in the same undo step
+} = {}): Promise<boolean> {
   const built = buildPreset(preset)
   if (!built.ok) {
-    void showAlert(built.error, { title: "Couldn't apply preset" })
-    return
+    await showAlert(built.error, { title: "Couldn't apply preset" })
+    return false
   }
 
-  history.push(config)
+  let asNew = opts.asNew === true
+  if (!asNew && currentChartId) {
+    const choice = await showChoice(`Where should “${opts.title ?? preset.name}” go?`, [
+      { value: 'new', label: 'Start a new chart', primary: true,
+        detail: `“${chartDisplayName()}” stays in My charts.` },
+      { value: 'replace', label: 'Replace this seating',
+        detail: `Changes the rows and instruments in “${chartDisplayName()}”. You can undo this.` },
+    ], { title: 'Use this seating' })
+    if (choice === null) return false
+    asNew = choice === 'new'
+  }
+  if (asNew) {
+    if (!await okToLeaveChart('starting a new chart')) return false
+    openDocument(makeDefaultConfig())
+  } else {
+    history.push(config)
+  }
+
   config.rows = built.rows
   config.layout = preset.layout
-  config.title = preset.name
+  // A saved chart keeps its own title unless a new one was typed.
+  if (opts.title) config.title = opts.title
+  else if (!currentChartId) config.title = preset.name
   config.straightRows = built.straightRows
   config.instruments = built.instruments
+  opts.addExtras?.()
 
   setSelectedInstrument(null)
   updateAllInputs()
   renderChart()
-  // Replacing the whole chart is a big, silent jump — remind that it's one
-  // undo away (non-blocking; a confirm dialog here would punish the common
-  // "just browsing presets" case).
-  showToast(`${preset.name} applied — press ${modKeyLabel()}+Z to undo`)
+  if (asNew) {
+    // An untouched preset can be had again in two clicks, so it isn't unsaved
+    // work. A custom orchestra took some filling in, so it is.
+    if (PRESETS.includes(preset)) markSaved()
+    showToast(`New chart: ${config.title}`)
+  } else {
+    // Replacing the whole chart is a big, silent jump — remind that it's one
+    // undo away (non-blocking; a confirm dialog here would punish the common
+    // "just browsing presets" case).
+    showToast(`${opts.title ?? preset.name} applied — press ${modKeyLabel()}+Z to undo`)
+  }
+  persistWorkingChart()
+  return true
 }
 
 // --- Transient toast (non-blocking, bottom-centre of the canvas) ---
@@ -4324,9 +4703,8 @@ function bindEvents() {
   })
   window.addEventListener('blur', () => { spaceHeld = false })
 
-  // Warn before leaving with unsaved edits (relative to the last Save/Load).
-  // Flush the autosave synchronously first so the work is recoverable whatever
-  // the user chooses. Browsers show their own generic message, not returnValue.
+  // Warn before leaving only if unsaved work really would be lost. Browsers
+  // show their own generic message, not returnValue.
   window.addEventListener('beforeunload', (e) => {
     // Flush synchronously first, so whatever can be kept is kept either way.
     const kept = persistWorkingChart()
@@ -4335,25 +4713,30 @@ function bindEvents() {
     // on every close for work that was already safe. Warn ONLY when the
     // autosave couldn't keep everything: storage blocked (private browsing),
     // or a background image too big for the quota, which the fallback drops.
-    if (kept === 'full') return
+    // Even then, a chart with no unsaved changes is safe in My charts (which
+    // also has the photo a 'partial' autosave drops: see syncWithLibrary).
+    if (kept === 'full' || (!isDirty() && (currentChartId || kept === 'failed'))) return
     e.preventDefault()
     e.returnValue = ''
   })
 
   // Save / load
   saveBtn.addEventListener('click', () => saveToJson(config))
-  loadInput.addEventListener('change', async () => {
+  loadInput.addEventListener('change', () => {
     const file = loadInput.files?.[0]
-    if (!file) return
-    try {
-      setConfig(await loadFromJson(file))
-      // Loaded from disk → no library entry yet. Next Save creates one.
-      currentChartId = null
-      updateLibraryCurrentTitle()
-    } catch {
-      void showAlert('Could not load chart file.', { title: "Couldn't load" })
-    }
     loadInput.value = ''
+    if (!file) return
+    runFileAction(async () => {
+      let loaded: ChartConfig
+      try { loaded = await loadFromJson(file) } catch {
+        await showAlert('That file isn’t a StagePlan backup, or it’s damaged.', { title: "Couldn't open file" })
+        return
+      }
+      if (!await okToLeaveChart('opening the backup file')) return
+      openDocument(loaded)   // not in My charts until it's saved
+      closeLibrary()
+      showToast('Backup opened — press Save to keep it in My charts')
+    })
   })
 
   // Background image upload — store the file as a data URL so it serialises
@@ -4430,39 +4813,37 @@ function bindEvents() {
   libraryCloseBtn.addEventListener('click', closeLibrary)
   libraryBackdrop.addEventListener('click', closeLibrary)
 
-  librarySaveBtn.addEventListener('click', async () => {
-    // If we have a current chart loaded, update it in place. Otherwise
-    // create a new entry — title defaults to config.title but the user
-    // gets a quick prompt so they can adjust.
-    let title = config.title || 'Untitled'
-    let folder = ''
-    try {
-      if (currentChartId) {
-        const existing = await library.loadChart(currentChartId)
-        if (existing) {
-          title = config.title || existing.title
-          folder = existing.folder
-        }
-      } else {
-        const next = await showPrompt('Save chart as:', title, { title: 'Save chart', okLabel: 'Save' })
-        if (next === null) return
-        title = next.trim() || 'Untitled'
-      }
-      const id = await library.saveChart(currentChartId, title, folder, config)
-      currentChartId = id
-      updateLibraryCurrentTitle()
-      await renderLibrary()
-    } catch {
-      void showAlert(LIBRARY_ERROR, { title: 'Library error' })
-    }
-  })
+  // --- File bar ---
+  fileSaveBtn.addEventListener('click', () => runFileAction(saveCurrentChart))
+  fileSaveAsBtn.addEventListener('click', () => runFileAction(saveChartAs))
+  fileNewBtn.addEventListener('click', () => runFileAction(newChart))
+  fileNameBtn.addEventListener('click', () => runFileAction(async () => {
+    if (currentChartId) await renameChart(currentChartId)
+    else await saveChartAs()
+  }))
 
-  libraryNewChartBtn.addEventListener('click', async () => {
-    if (currentChartId && !await showConfirm('Discard current chart and start a new blank one? Anything unsaved here will be lost — use Save first if you want to keep it.', { title: 'New blank chart', confirmLabel: 'Discard & start new', danger: true })) return
-    setConfig(makeDefaultConfig())
-    currentChartId = null
-    updateLibraryCurrentTitle()
-    closeLibrary()
+  // Cmd/Ctrl+S saves; with Shift, Save as. Capture phase so it also works while
+  // typing a chair label (whose own handler stops keys there), rather than
+  // opening the browser's "save web page" window.
+  document.addEventListener('keydown', (e) => {
+    if (!(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== 's') return
+    e.preventDefault()
+    if (e.repeat || isDialogOpen() || anyDragActive()) return
+    if (customOrchestraModal.style.display !== 'none') return
+    // Most fields only update the chart when they lose focus, so make whatever
+    // is being typed count before saving. (The inspector's Label updates as you
+    // type, and focusing it again would add an undo step.)
+    const field = document.activeElement
+    if ((field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) && field !== inspectorLabel) {
+      field.blur()
+      if (field !== chairLabelInput && field.isConnected) field.focus()
+    }
+    runFileAction(e.shiftKey ? saveChartAs : saveCurrentChart)
+  }, true)
+
+  window.addEventListener('hashchange', () => {
+    const hash = location.hash
+    if (hash) runFileAction(async () => openSharedChart(await decodeFromHash(hash)))
   })
 
   libraryNewFolderBtn.addEventListener('click', async () => {
@@ -4472,7 +4853,7 @@ function bindEvents() {
       await library.createFolder(name.trim())
       await renderLibrary()
     } catch {
-      void showAlert(LIBRARY_ERROR, { title: 'Library error' })
+      void showAlert(LIBRARY_ERROR, { title: 'My charts' })
     }
   })
 
@@ -4488,7 +4869,7 @@ function bindEvents() {
     const action = btn.dataset['libAction'] ?? ''
     const id = btn.dataset['id'] ?? null
     const folder = btn.dataset['folder'] ?? null
-    handleLibraryAction(action, id, folder).catch(() => { void showAlert(LIBRARY_ERROR, { title: 'Library error' }) })
+    runFileAction(() => handleLibraryAction(action, id, folder))
   })
 
   shareLinkBtn.addEventListener('click', async () => {
@@ -4496,14 +4877,14 @@ function bindEvents() {
     const url = location.origin + location.pathname + hash
     navigator.clipboard.writeText(url).catch(() => {})
     shareUrlDisplay.textContent = strippedBackground
-      ? `${url}\n(Background image was not included — share links can't carry images. Use "Save JSON" to keep it.)`
+      ? `${url}\n(Background image was not included — share links can't carry images. Use "Download backup file" to keep it.)`
       : url
     shareUrlDisplay.style.display = 'block'
   })
 
   applyPresetBtn.addEventListener('click', () => {
     const preset = PRESETS.find(p => p.id === presetSelect.value)
-    if (preset) applyPreset(preset)
+    if (preset) runFileAction(() => applyPreset(preset))
   })
 
   // Clear preset → reset the seating to plain default rows (no colours, labels,
@@ -4571,7 +4952,9 @@ function bindEvents() {
     return `${ww} - ${br} - ${str}`
   }
 
-  const openCustomModal = () => {
+  let customAsNew = false
+  openCustomModal = (asNew) => {
+    customAsNew = asNew
     customOrchestraTitle.value = ''
     customOrchestraNotation.value = ''
     setCoMode('simple')
@@ -4608,7 +4991,7 @@ function bindEvents() {
     customOrchestraPreview.classList.remove('error')
   }
 
-  customOrchestraBtn.addEventListener('click', openCustomModal)
+  customOrchestraBtn.addEventListener('click', () => openCustomModal(false))
   customOrchestraCancel.addEventListener('click', closeCustomModal)
   // Click on the backdrop (but not the card) closes
   customOrchestraModal.addEventListener('click', (e) => {
@@ -4628,19 +5011,12 @@ function bindEvents() {
       refreshCustomPreview()
       return
     }
-    const title = customOrchestraTitle.value.trim() || 'Custom Orchestra'
-    applyPreset({
-      id: 'custom-orchestra',
-      name: title,
-      layout: 'semicircle',
-      sections: [],
-      notation,
-    })
+    const title = customOrchestraTitle.value.trim()
     // Extras (Timpani/Harp/Piano) aren't expressible in notation — add them
-    // as fixed instruments now that the rows (and so the back-row radius
-    // they're placed relative to) exist. Folds into the same undo step as
-    // the preset apply above (no extra history.push).
-    if (coMode === 'simple') {
+    // as fixed instruments once the rows (and so the back-row radius they're
+    // placed relative to) exist, in the same undo step.
+    const addExtras = () => {
+      if (coMode !== 'simple') return
       const rawTimp = Math.max(0, Math.min(6, Number(coTimp.value) || 0))
       const timp = rawTimp === 1 ? 2 : rawTimp  // 1 timpani makes no sense; snap to 2
       const backRadius = renderer.backRowRadius(config)
@@ -4649,15 +5025,19 @@ function bindEvents() {
         inst.count = timp
         config.instruments.push(inst)
       }
-      if (coHarp.checked) {
-        config.instruments.push(makeInstrument('harp', 0, backRadius))
-      }
-      if (coPiano.checked) {
-        config.instruments.push(makeInstrument('piano', 0, backRadius))
-      }
-      if (timp > 0 || coHarp.checked || coPiano.checked) renderChart()
+      if (coHarp.checked) config.instruments.push(makeInstrument('harp', 0, backRadius))
+      if (coPiano.checked) config.instruments.push(makeInstrument('piano', 0, backRadius))
     }
-    closeCustomModal()
+    runFileAction(async () => {
+      const applied = await applyPreset({
+        id: 'custom-orchestra',
+        name: title || 'Custom Orchestra',
+        layout: 'semicircle',
+        sections: [],
+        notation,
+      }, { asNew: customAsNew, title: title || undefined, addExtras })
+      if (applied) closeCustomModal()   // if cancelled, keep what they filled in
+    })
   })
 
   // Hover cursor reflects what's under the pointer.  Conductor uses 'move'

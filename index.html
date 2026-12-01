@@ -43,7 +43,22 @@
           <h1>StagePlan <span class="h1-sub">Seating Chart Generator</span></h1>
           <button id="about-btn" class="about-btn" title="About StagePlan" aria-label="About StagePlan">ⓘ</button>
         </div>
-        <button id="library-open-btn" class="library-open-btn" title="Open your saved charts">📁 My charts</button>
+      </div>
+
+      <!-- Which chart this is, whether it's saved, and the file actions. Pinned
+           with the tabs so it stays in view while a panel scrolls. -->
+      <div class="sidebar-pinned">
+      <div class="file-bar">
+        <div class="file-bar-head">
+          <button id="file-name-btn" class="file-name-btn"><span id="file-name"></span><span class="file-name-pen" aria-hidden="true">✎</span></button>
+          <span id="file-status" class="file-status" role="status"></span>
+        </div>
+        <div class="file-bar-actions">
+          <button id="file-save-btn" class="primary" title="Save to My charts (Cmd/Ctrl + S)">Save</button>
+          <button id="file-save-as-btn" title="Save a copy as a new chart (Cmd/Ctrl + Shift + S)">Save as…</button>
+          <button id="file-new-btn" title="Start a new chart">New…</button>
+          <button id="library-open-btn" title="Open and organise your saved charts">My charts</button>
+        </div>
       </div>
 
       <nav class="tab-bar">
@@ -52,6 +67,7 @@
         <button data-tab="layout" class="tab-btn">Layout</button>
         <button data-tab="export" class="tab-btn">Export</button>
       </nav>
+      </div>
 
       <!-- =================  SETUP TAB  ================= -->
       <div class="tab-content active" data-tab-content="setup">
@@ -71,8 +87,8 @@
           </div>
           <div class="or-sep">or</div>
           <button id="custom-orchestra-btn" class="secondary">＋ Build a custom orchestra…</button>
-          <p class="hint">Either way gives you a full chart you can edit. Prefer to start from scratch?
-            <button id="clear-preset-btn" class="linklike">↺ Clear to blank rows</button>.</p>
+          <p class="hint">Either way gives you a full chart you can edit. To go back to plain rows:
+            <button id="clear-preset-btn" class="linklike">↺ Clear this chart's seating</button>.</p>
         </section>
 
         <section class="panel">
@@ -365,13 +381,13 @@
       <!-- =================  EXPORT TAB  ================= -->
       <div class="tab-content" data-tab-content="export">
         <section class="panel">
-          <h2>Save &amp; Export</h2>
+          <h2>Print &amp; Export</h2>
           <p class="hint">📄 The chart is sized for <strong>A4 landscape</strong> — pick that in the print dialog (it's usually the default) for a clean single-page result.</p>
           <button id="print-btn">🖨 Print / Save as PDF</button>
           <button id="export-png-btn">🖼 Export PNG</button>
-          <button id="save-btn">⬇ Save JSON file</button>
+          <button id="save-btn">⬇ Download backup file</button>
           <button id="share-link-btn">🔗 Copy share link</button>
-          <p class="hint">A share link carries the whole chart, but <strong>not</strong> an uploaded background image — use <strong>Save JSON file</strong> to keep that.</p>
+          <p class="hint">A share link carries the whole chart, but <strong>not</strong> an uploaded background image — use <strong>Download backup file</strong> to keep that. To open a backup, go to <strong>My charts</strong>.</p>
           <div id="share-url-display" style="display:none"></div>
         </section>
 
@@ -435,19 +451,15 @@
     <div id="library-backdrop" class="drawer-backdrop" hidden></div>
     <aside id="library-drawer" class="library-drawer" aria-hidden="true">
       <div class="library-drawer-header">
-        <h2 id="library-current-title">My Charts</h2>
+        <h2>My charts</h2>
         <button id="library-close-btn" class="drawer-close" title="Close (Esc)">✕</button>
       </div>
       <div class="library-drawer-body">
         <div class="row-controls">
-          <button id="library-save-btn" class="primary">💾 Save current chart</button>
-        </div>
-        <div class="row-controls">
-          <button id="library-new-chart-btn" class="secondary">+ New blank chart</button>
           <button id="library-new-folder-btn" class="secondary">+ Folder</button>
         </div>
         <label class="file-label">
-          ⬆ Import JSON file
+          ⬆ Open backup file
           <input type="file" id="load-input" accept=".json" />
         </label>
         <input type="search" id="library-search" placeholder="Search charts…" />
@@ -455,8 +467,8 @@
         <p class="hint">
           ⚠ Charts are saved <strong>in this browser only</strong>. Clearing
           your browser data or using a different device/browser will hide
-          them. For a permanent backup, use <strong>Save JSON</strong> in
-          the Export tab to download the file to your computer.
+          them. For a permanent backup, use <strong>Download
+          backup file</strong> in the Export tab, then keep the file somewhere safe.
         </p>
       </div>
     </aside>
@@ -492,7 +504,8 @@
         </ul>
         <h3>Worth knowing</h3>
         <ul>
-          <li><b>Your charts live in this browser only.</b> <b>📁 My&nbsp;charts</b> won't follow you to another computer or phone — to keep or share a chart, Export a PDF/PNG or use <b>Save</b> (Export tab) to download a file you can re-open later.</li>
+          <li><b>Your charts live in this browser only.</b> <b>My&nbsp;charts</b> won't follow you to another computer or phone — to keep or share a chart, export a PDF/PNG, or use <b>Download backup file</b> (Export tab) to get a file you can open later.</li>
+            <li><b>Save</b> updates the chart named at the top of the sidebar. To use a chart as the starting point for another, press <b>Save as…</b> — the original stays as it was last saved, even if you've already made changes. If you save over something by mistake, <b>⏪</b> in My&nbsp;charts brings back the previous version.</li>
           <li><b>Drag the conductor</b> to slide the whole chart around. Click it in the Edit tab to rename the podium.</li>
           <li>Changed your mind? The <b>↩ undo / redo</b> buttons at the top-left of the chart step back through everything.</li>
           <li>The <b>+ / −</b> zoom buttons just magnify the screen for a closer look — they don't change what gets printed.</li>
@@ -514,6 +527,10 @@
           <tr><td>Hold <kbd>Space</kbd> and drag</td><td>Slide a zoomed-in chart around</td></tr>
           <tr><td>Double-click any handle</td><td>Reset it</td></tr>
           <tr><td><kbd>Delete</kbd> with chairs selected</td><td>Remove those chairs (unlike Hide, the row closes up)</td></tr>
+
+          <tr><th colspan="2">Saving</th></tr>
+          <tr><td><kbd>Cmd</kbd>+<kbd>S</kbd></td><td>Save</td></tr>
+          <tr><td><kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd></td><td>Save as a new chart</td></tr>
 
           <tr><th colspan="2">Big items (piano, drums, timpani…)</th></tr>
           <tr><td>Double-click</td><td>Change its label (e.g. “Xylophone”)</td></tr>

@@ -149,14 +149,19 @@ export const zoomInBtn = document.getElementById('zoom-in-btn') as HTMLButtonEle
 export const zoomOutBtn = document.getElementById('zoom-out-btn') as HTMLButtonElement
 export const zoomResetBtn = document.getElementById('zoom-reset-btn') as HTMLButtonElement
 
+// --- File bar (chart name, save status, Save / Save as / New) ---
+export const fileNameBtn = document.getElementById('file-name-btn') as HTMLButtonElement
+export const fileName = document.getElementById('file-name') as HTMLElement
+export const fileStatus = document.getElementById('file-status') as HTMLElement
+export const fileSaveBtn = document.getElementById('file-save-btn') as HTMLButtonElement
+export const fileSaveAsBtn = document.getElementById('file-save-as-btn') as HTMLButtonElement
+export const fileNewBtn = document.getElementById('file-new-btn') as HTMLButtonElement
+
 // --- Library drawer ---
 export const libraryDrawer = document.getElementById('library-drawer') as HTMLElement
 export const libraryBackdrop = document.getElementById('library-backdrop') as HTMLElement
 export const libraryOpenBtn = document.getElementById('library-open-btn') as HTMLButtonElement
 export const libraryCloseBtn = document.getElementById('library-close-btn') as HTMLButtonElement
-export const libraryCurrentTitle = document.getElementById('library-current-title') as HTMLElement
-export const librarySaveBtn = document.getElementById('library-save-btn') as HTMLButtonElement
-export const libraryNewChartBtn = document.getElementById('library-new-chart-btn') as HTMLButtonElement
 export const libraryNewFolderBtn = document.getElementById('library-new-folder-btn') as HTMLButtonElement
 export const librarySearch = document.getElementById('library-search') as HTMLInputElement
 export const libraryList = document.getElementById('library-list') as HTMLElement

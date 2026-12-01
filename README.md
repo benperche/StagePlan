@@ -15,8 +15,10 @@ The app is organised into four tabs, plus a chart library:
 | **Setup** | Title, presets, stage background, starting rows, notes — and drag the conductor to position the whole chart |
 | **Edit** | Add/remove rows, edit chairs (hide, stands, stools, colour, labels, instruments), place fixed instruments |
 | **Layout** | Fine-tune exact positions directly on the chart with drag handles |
-| **Export** | Print/PDF, PNG, save/load JSON, copy a share link |
-| **📁 My charts** | A slide-in library of your saved charts, with folders |
+| **Export** | Print/PDF, PNG, download a backup file, copy a share link |
+| **My charts** | A slide-in library of your saved charts, with folders |
+
+The bar above the tabs shows which chart you're editing and whether it's saved, with **Save**, **Save as…**, **New…** and **My charts**.
 
 ## Features
 
@@ -56,13 +58,15 @@ The **Layout** tab turns the chart into a direct-manipulation canvas (arc guides
 - **Zoom & pan** — zoom controls, scroll-to-zoom, and drag-to-pan for inspecting the chart. Purely a screen convenience — exports and prints always render the full chart at full resolution.
 
 ### Library, save & share
-- **My charts** — a browser-only library (IndexedDB) with folders: save, open, duplicate, rename, move, delete, and search your charts.
+- **My charts** — a browser-only library (IndexedDB) with folders: save, open, duplicate, rename, move, delete, and search your charts. A chart's name there is separate from the title printed on it.
+- **Save as…** — use any chart as the starting point for a new one; the original stays as it was last saved. Cmd/Ctrl+S saves, adding Shift does Save as.
+- **Restore previous version** — each chart keeps the version its last save replaced.
 - **Undo / redo** — Cmd/Ctrl+Z (and Shift to redo).
-- **Save / load JSON** — full-fidelity files including the background image.
-- **Share links** — encode the whole chart into a URL, no server required (the background image is omitted from links due to size; use Save JSON to keep it).
+- **Backup files** — full-fidelity JSON files you download from Export and open from My charts, including the background image.
+- **Share links** — encode the whole chart into a URL, no server required (the background image is omitted from links due to size; use a backup file to keep it).
 - **PNG export** and **Print / Save as PDF** — sized for A4 landscape.
 
-> ⚠ Library charts live **in this browser only**. For a permanent backup or to move between devices, use **Save JSON**.
+> ⚠ Library charts live **in this browser only**. For a permanent backup or to move between devices, use **Download backup file** (Export tab).
 
 ## Built with
 

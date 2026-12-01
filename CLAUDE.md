@@ -11,7 +11,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 `npm test` (Vitest) runs a unit-test suite in `tests/` covering the pure
 modules (`section-layout.ts`, `presets.ts`, `serializer.ts`, `snap.ts`,
-`seating-totals.ts`, `state.ts`'s `History` and `makeInstrument`); there's no
+`seating-totals.ts`, `chart-file.ts`, `state.ts`'s `History` and
+`makeInstrument`); there's no
 DOM/renderer test coverage and no linter configured. For anything touching
 rendering, "verification" still means running the dev server and checking
 behaviour in the browser. The app is deployed to GitHub Pages
@@ -69,6 +70,8 @@ work. The big picture:
 - **`src/presets.ts`** — preset library + Boosey & Hawkes notation parser
   (`parseOrchestraNotation`) + row builder (`buildPreset`/`buildOrchestraRows`).
 - **`src/serializer.ts`** — JSON save/load, URL-hash encode/decode, PNG export.
+- **`src/chart-file.ts`** — pure helpers for Save / Save as: change detection
+  (`fingerprint`) and chart-name suggestions.
 - **`src/library.ts`** — IndexedDB chart library (DB `stageplan`); pure storage,
   no UI.
 - **`src/main.ts`** — the UI glue: app state, event handlers, init, render loop.
@@ -78,15 +81,19 @@ work. The big picture:
 ### Central data flow
 
 - `config` is a **module-global in `main.ts`** — the single source of truth.
-- **Wholesale replacement** (load JSON, undo, redo, hash-load) goes through
-  `setConfig(newConfig)`, which migrates, clears stale UI state, syncs the
-  sidebar, and re-renders.
+- **Wholesale replacement** (undo, redo) goes through `setConfig(newConfig)`,
+  which migrates, clears stale UI state, syncs the sidebar, and re-renders.
+- **Opening a different chart** (library, New, backup file, share link) calls
+  `okToLeaveChart()` then `openDocument()`, never `setConfig` directly: it also
+  clears undo history and tracks which saved chart this is. See *Chart files* in
+  `CODEREF.md`.
 - **In-place mutation** (most user actions) mutates `config` directly, then
   calls `renderChart()`. Push onto `history` *before* mutating.
 - **Sidebar ↔ config bindings** are table-driven: every input is registered
   with a `bindText` / `bindBool` / `bindNumber` helper (getter + setter) at the
   top of `main.ts`. `readInputs()` runs all setters, `updateAllInputs()` runs
-  all getters. **Adding a sidebar field is one `bind*` call**, not three edits.
+  all getters. **Adding a sidebar field is one `bind*` call**, plus a default in
+  `makeDefaultConfig()` (without one, untouched charts look edited).
 
 ### Rendering & coordinates
 
@@ -108,7 +115,8 @@ work. The big picture:
 ### UI structure
 
 Four sidebar tabs (Setup / Edit / Layout / Export) plus a slide-in **library
-drawer** ("📁 My charts"). Undo/redo and zoom are floating overlay buttons on
+drawer** ("My charts"). A **file bar** (chart name, saved status, Save / Save
+as / New / My charts) is pinned with the tabs. Undo/redo and zoom are floating overlay buttons on
 the canvas, not in any tab. Below 640px the layout stacks into a column (chart
 pinned to top, controls scroll underneath, sticky `.tab-bar`).
 
