@@ -248,11 +248,11 @@
             <button data-add-instrument="chair">+ Chair</button>
             <button data-add-instrument="stool">+ Bass Stool</button>
           </div>
-          <p class="hint">Click a button to add an instrument, or drag it straight onto the chart. Click an instrument on the canvas to select it, then drag to move — it snaps into line with other instruments, the centre line and the rows (hold Cmd/Ctrl to place freely). Shift-click or drag a box to select several and move them together. Delete or Backspace removes the selection.</p>
+          <p class="hint">Click a button to add an instrument, or drag it straight onto the chart. Click an instrument on the canvas to select it, then drag to move; double-click it to change its label. It snaps into line with other instruments, the centre line and the rows (hold Cmd/Ctrl to place freely). Shift-click or drag a box to select several and move them together. Delete or Backspace removes the selection.</p>
           <div id="instrument-inspector" class="inspector" style="display:none">
             <div class="inspector-header"><span id="inspector-type"></span></div>
             <label>Label
-              <input type="text" id="inspector-label" maxlength="20">
+              <input type="text" id="inspector-label" maxlength="24">
             </label>
             <label id="inspector-count-label" style="display:none">Drums (2–6)
               <input type="number" id="inspector-count" min="2" max="6">
@@ -516,6 +516,7 @@
           <tr><td><kbd>Delete</kbd> with chairs selected</td><td>Remove those chairs (unlike Hide, the row closes up)</td></tr>
 
           <tr><th colspan="2">Big items (piano, drums, timpani…)</th></tr>
+          <tr><td>Double-click</td><td>Change its label (e.g. “Xylophone”)</td></tr>
           <tr><td>Arrow keys</td><td>Nudge the selected item (hold <kbd>Shift</kbd> for bigger steps)</td></tr>
           <tr><td><kbd>Alt</kbd>-drag</td><td>Make a copy and drag it away</td></tr>
           <tr><td><kbd>Shift</kbd> while rotating</td><td>Snap to 15° — for squaring things to the stage</td></tr>

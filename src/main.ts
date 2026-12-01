@@ -41,7 +41,7 @@ const TOOL_HINTS: Record<ChairTool, string> = {
   stand: 'Pick a stand type below, then click a chair (or drag a box over several) to apply it.',
   stool: 'Pick a seat type below, then click a chair (or drag a box over several) to apply it.',
   color: 'Click a chair to paint it the swatch colour. Click the swatch to change the colour.',
-  label: 'Pick an instrument below to stamp it — or click a chair with nothing selected to type your own (Enter jumps to the next chair). Paste a list below.',
+  label: 'Pick an instrument below to stamp it — or click a chair with nothing selected to type your own (Enter jumps to the next chair). Works on big instruments too. Paste a list below.',
 }
 // Shown when no tool is armed. Must match the default text in index.html.
 const NEUTRAL_HINT = 'No tool picked — click a chair to open its menu, or drag a box over several to act on them all at once (including moving them to another row). Or pick a tool above to apply one change to lots of chairs quickly (click it again to put it down).'
@@ -353,6 +353,12 @@ interface DragState extends DragBase {
   duplicatedFrom?: string[]
 }
 let dragState: DragState | null = null
+
+// The instrument the last press landed on, if it was released without being
+// dragged. A click (and dblclick) also follows every drag, so the label
+// gestures check this rather than hit-testing, or moving an instrument would
+// relabel it. Refreshed on every pointerup.
+let pressedInstrumentId: string | null = null
 
 // Palette drag — pressing an "+ Instrument" button and dragging onto the
 // chart. Nothing is created until the pointer first enters the canvas; a
@@ -1856,6 +1862,8 @@ let editingChair: { rowIndex: number; chairIndex: number } | null = null
 // True while the shared label input is editing the conductor podium instead of
 // a chair. The two are mutually exclusive — opening one closes the other.
 let editingConductor = false
+// Likewise while it's editing a fixed instrument's label.
+let editingInstrumentId: string | null = null
 
 // Screen position (within #canvas-area) of a chair's drawn centre, accounting
 // for chartScale and the CSS view zoom/pan, so the floating input sits on it.
@@ -1885,7 +1893,8 @@ function chairScreenPos(rowIndex: number, chairIndex: number): { x: number; y: n
 }
 
 // Float the shared label input at a screen position and arm it for editing.
-function showLabelEditor(pos: { x: number; y: number }, value: string) {
+function showLabelEditor(pos: { x: number; y: number }, value: string, placeholder = '') {
+  chairLabelInput.placeholder = placeholder
   chairLabelInput.style.left = `${pos.x}px`
   chairLabelInput.style.top = `${pos.y}px`
   chairLabelInput.style.display = ''
@@ -1900,6 +1909,7 @@ function openChairLabelEditor(rowIndex: number, chairIndex: number) {
   const pos = chairScreenPos(rowIndex, chairIndex)
   if (!pos) return
   editingConductor = false
+  editingInstrumentId = null
   editingChair = { rowIndex, chairIndex }
   showLabelEditor(pos, chair.label ?? '')
 }
@@ -1909,11 +1919,41 @@ function openChairLabelEditor(rowIndex: number, chairIndex: number) {
 function openConductorLabelEditor() {
   const { ox, oy } = renderer.conductorOrigin
   editingChair = null
+  editingInstrumentId = null
   editingConductor = true
   showLabelEditor(chartPointToScreen({ x: ox, y: oy }), config.conductor.label ?? 'COND')
 }
 
+// Rename a fixed instrument in place ("Mallets" → "Xylophone"). Like the
+// inspector's Label box, the default name is only a placeholder: blank means
+// "use the default", so a default such as "Timpani (4)" keeps tracking its
+// drum count.
+function openInstrumentLabelEditor(id: string) {
+  const inst = config.instruments.find(i => i.id === id)
+  if (!inst) return
+  setSelectedInstrument(id)
+  renderChart()
+  editingChair = null
+  editingConductor = false
+  editingInstrumentId = id
+  showLabelEditor(chartPointToScreen(instrumentCentre(inst)), inst.label ?? '', INSTRUMENT_LABEL[inst.type])
+}
+
+function setInstrumentLabel(id: string, text: string) {
+  const inst = config.instruments.find(i => i.id === id)
+  const label = text.trim() || undefined
+  if (!inst || (inst.label || undefined) === label) return
+  history.push(config)
+  inst.label = label
+  renderInspector()
+  renderChart()
+}
+
 function commitChairLabel() {
+  if (editingInstrumentId) {
+    setInstrumentLabel(editingInstrumentId, chairLabelInput.value)
+    return
+  }
   if (editingConductor) {
     if ((config.conductor.label ?? 'COND') !== chairLabelInput.value) {
       history.push(config)
@@ -1950,14 +1990,16 @@ function commitChairLabel() {
 function closeChairLabelEditor() {
   editingChair = null
   editingConductor = false
+  editingInstrumentId = null
   bulkLabelTargets = null
   chairLabelInput.style.display = 'none'
 }
 
 // After Enter: commit, then hop to the next enabled chair in the same row.
-// The conductor isn't part of a row, so there's nowhere to advance to — close.
+// The conductor and fixed instruments aren't part of a row, so there's nowhere
+// to advance to — close.
 function advanceChairLabel() {
-  if (editingConductor || bulkLabelTargets) { closeChairLabelEditor(); return }
+  if (editingConductor || editingInstrumentId || bulkLabelTargets) { closeChairLabelEditor(); return }
   if (!editingChair) return
   const { rowIndex, chairIndex } = editingChair
   const chairs = config.rows[rowIndex].chairs
@@ -1978,6 +2020,10 @@ const DRAG_THRESHOLD = 4   // pixels before a press is treated as a drag
 
 canvas.addEventListener('pointerdown', (e) => {
   if (!e.isPrimary) return
+  // Commit an open label edit now. Its own blur only arrives with mousedown,
+  // after this handler has snapshotted the config for a drag — so undoing or
+  // cancelling that drag would take the new label with it.
+  if (document.activeElement === chairLabelInput) chairLabelInput.blur()
   const cv = pointerCanvasCoords(e)
   const { x, y } = canvasToChart(cv.x, cv.y)
 
@@ -2564,6 +2610,8 @@ window.addEventListener('pointerup', (e) => {
       renderChart()
     }
   }
+  pressedInstrumentId = dragState && !dragState.moved && !dragState.duplicatedFrom
+    ? dragState.instrumentId : null
   const finishedLayoutDrag = layoutDrag?.moved || chairDrag?.moved || deskDrag?.moved
     || conductorDragState?.moved || arcRangeDrag?.moved || riserSizeDrag?.moved
   dragState = null
@@ -2705,6 +2753,12 @@ window.addEventListener('pointercancel', endTouchPoint)
 // doesn't fire on top.
 // Layout tab: double-click a handle to reset that row's tweak.
 canvas.addEventListener('dblclick', (e) => {
+  // Any editable tab: double-click an instrument to rename it. Not with the
+  // Stand tool armed, where each of those clicks toggles its stand.
+  if (pressedInstrumentId && activeTab !== 'export' && (layoutMode || activeTool !== 'stand')) {
+    openInstrumentLabelEditor(pressedInstrumentId)
+    return
+  }
   if (!layoutMode) return
   const cv = pointerCanvasCoords(e)
   // Double-click the title to snap it back to its auto position.
@@ -3049,11 +3103,12 @@ function openCanvasContextMenu(clientX: number, clientY: number, x: number, y: n
     const inst = config.instruments.find(i => i.id === instHit.id)
     if (inst) {
       // Select it too, so the inspector follows for anything not offered here
-      // (label, timpani count, free rotation).
+      // (timpani count, free rotation).
       setSelectedInstrument(inst.id)
       renderChart()
       const size = inst.size ?? 1
       showContextMenu(clientX, clientY, INSTRUMENT_LABEL[inst.type], [
+        { kind: 'action', label: 'Edit label…', onClick: () => openInstrumentLabelEditor(inst.id) },
         { kind: 'segment', label: 'Size', options: sizeOptionsFor(inst.type).map(o => ({
           label: o.label, active: o.size === size, onClick: () => applyInstrumentSize(o.size),
         })) },
@@ -3270,6 +3325,7 @@ function applyStandModeToTargets(targets: { rowIndex: number; chairIndex: number
 function openBulkLabelEditor(targets: { rowIndex: number; chairIndex: number }[], pos: { x: number; y: number }) {
   editingChair = null
   editingConductor = false
+  editingInstrumentId = null
   bulkLabelTargets = targets
   showLabelEditor(pos, '')
 }
@@ -3305,8 +3361,8 @@ function updateToolPill() {
     html = `<b>Colour</b> <span class="tool-pill-swatch" style="background:${escapeHtml(activeColor)}"></span> — click or drag a box over chairs`
   } else if (activeTool === 'label') {
     html = selectedLabel !== null
-      ? `<b>Label: “${escapeHtml(selectedLabel)}”</b> — click chairs to stamp it`
-      : '<b>Label</b> — click a chair to type its name'
+      ? `<b>Label: “${escapeHtml(selectedLabel)}”</b> — click chairs or instruments to stamp it`
+      : '<b>Label</b> — click a chair or instrument to type its name'
   }
   toolPillText.innerHTML = html
 }
@@ -3367,7 +3423,16 @@ canvas.addEventListener('click', (e) => {
   const { x, y } = canvasToChart(cv.x, cv.y)
   if (renderer.deleteHandleHitTest(x, y)) return
   if (renderer.rotateHandleHitTest(x, y)) return
-  if (renderer.instrumentHitTest(x, y)) return
+  if (renderer.instrumentHitTest(x, y)) {
+    // Label tool works on instruments as it does on chairs: stamp the armed
+    // label, or type one. (Opened here, not on pointerup, because on touch the
+    // mousedown that follows pointerup would blur the editor straight away.)
+    if (activeTool === 'label' && pressedInstrumentId) {
+      if (selectedLabel !== null) setInstrumentLabel(pressedInstrumentId, selectedLabel)
+      else openInstrumentLabelEditor(pressedInstrumentId)
+    }
+    return
+  }
 
   // Edit tab: click the conductor to rename its podium label. (In Setup/Layout
   // a click is the tail of a move, so renaming there would be surprising.)
