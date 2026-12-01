@@ -144,6 +144,8 @@ let marqueeState: {
 let bulkLabelTargets: { rowIndex: number; chairIndex: number }[] | null = null
 // …and the single chairs / stools (instrument ids) that were in the box too.
 let bulkLabelSeats: string[] = []
+// Whether that edit replaces existing labels or only fills in blank ones.
+let bulkLabelOverwrite = false
 // When labelling via a marquee, replace existing labels (true) or fill only
 // blanks (false). Toggled by the floating #drag-overwrite button.
 let overwriteLabels = false
@@ -2479,9 +2481,10 @@ function commitChairLabel() {
     return
   }
   if (bulkLabelTargets) {
-    // Free-type bulk label from a marquee: write to every target (skipping
-    // already-labelled chairs unless "Overwrite labels" is on).
-    const overwrite = overwriteLabels
+    // Free-type bulk label from a marquee: write to every target, skipping
+    // already-labelled ones unless it was opened to replace them. Left blank,
+    // it changes nothing, so opening it and clicking away can't wipe labels.
+    const overwrite = bulkLabelOverwrite
     const targets = bulkLabelTargets.filter(r => {
       const c = config.rows[r.rowIndex]?.chairs[r.chairIndex]
       return c?.enabled && (overwrite || !c.label)
@@ -3781,7 +3784,7 @@ function openBulkChairMenu(
   }
 
   const items: MenuItem[] = [
-    { kind: 'action', label: 'Edit labels…', onClick: () => openBulkLabelEditor(targets, seatIds, chartPointToScreen(centre)) },
+    { kind: 'action', label: 'Edit labels…', onClick: () => openBulkLabelEditor(targets, seatIds, chartPointToScreen(centre), true) },
     { kind: 'segment', label: 'Visible', options: [
       { label: 'Show', active: allAre(c => c.enabled, true), onClick: () => mut(() => { for (const r of targets) chairOf(r)!.enabled = true }) },
       { label: 'Hide', active: allAre(c => c.enabled, false), onClick: () => mut(() => { for (const r of targets) chairOf(r)!.enabled = false }) },
@@ -3846,16 +3849,20 @@ function applyStandModeToTargets(targets: { rowIndex: number; chairIndex: number
   }
 }
 
-// Open the floating label input in bulk mode (free-type Label tool + marquee):
-// committing writes the typed value to every target at once.
+// Open the floating label input in bulk mode, so committing writes the typed
+// value to every target at once. `overwrite` replaces existing labels: always
+// from the bulk menu's "Edit labels…" (which is asking to change them), but for
+// the Label tool only when its "Overwrite labels" toggle is on.
 function openBulkLabelEditor(
-  targets: { rowIndex: number; chairIndex: number }[], seatIds: string[], pos: { x: number; y: number },
+  targets: { rowIndex: number; chairIndex: number }[], seatIds: string[],
+  pos: { x: number; y: number }, overwrite: boolean,
 ) {
   editingChair = null
   editingConductor = false
   editingInstrumentId = null
   bulkLabelTargets = targets
   bulkLabelSeats = seatIds
+  bulkLabelOverwrite = overwrite
   showLabelEditor(pos, '')
 }
 
@@ -3911,7 +3918,7 @@ function applyBulkTool(
 
   if (activeTool === 'label') {
     if (selectedLabel === null) {
-      openBulkLabelEditor(targets, seats.map(s => s.id), chartPointToScreen(centre))
+      openBulkLabelEditor(targets, seats.map(s => s.id), chartPointToScreen(centre), overwriteLabels)
       return
     }
     const toWrite = targets.filter(r => overwriteLabels || !config.rows[r.rowIndex].chairs[r.chairIndex].label)
