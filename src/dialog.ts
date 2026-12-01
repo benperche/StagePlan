@@ -4,8 +4,10 @@
 // card on demand (reusing the app's existing modal styling), returns a Promise
 // that settles when the user chooses, then removes itself from the DOM.
 //
-// Keyboard: Enter triggers the primary button, Escape cancels. Clicking the
-// backdrop cancels. Focus lands on the input (prompt) or the primary button.
+// Keyboard: Enter presses the focused button, or else the primary one; Escape
+// cancels. Clicking the backdrop cancels. Focus lands on the input (prompt) or
+// the primary button. While a dialog is open no other key handler in the app
+// runs, so Delete, undo etc. can't change the chart behind it.
 
 interface DialogButton {
   label: string
@@ -13,6 +15,9 @@ interface DialogButton {
   value: string
   primary?: boolean
   danger?: boolean
+  disabled?: boolean
+  /** Show as a full-width choice above the button row, with this explanation. */
+  detail?: string
 }
 
 interface DialogSpec {
@@ -72,6 +77,10 @@ function openDialog(spec: DialogSpec): Promise<{ button: string; text: string }>
       card.appendChild(input)
     }
 
+    const choices = document.createElement('div')
+    choices.className = 'dialog-choices'
+    if (spec.buttons.some(b => b.detail)) card.appendChild(choices)
+
     const actions = document.createElement('div')
     actions.className = 'row-controls modal-actions'
     card.appendChild(actions)
@@ -89,17 +98,26 @@ function openDialog(spec: DialogSpec): Promise<{ button: string; text: string }>
     for (const b of spec.buttons) {
       const btn = document.createElement('button')
       btn.textContent = b.label
+      btn.disabled = b.disabled === true
+      if (b.detail) {
+        const detail = document.createElement('span')
+        detail.className = 'dialog-choice-detail'
+        detail.textContent = b.detail
+        btn.appendChild(detail)
+      }
       if (b.primary) btn.classList.add('primary')
       if (b.danger) btn.classList.add('danger')
       btn.addEventListener('click', () => finish(b.value))
-      actions.appendChild(btn)
+      ;(b.detail ? choices : actions).appendChild(btn)
     }
 
     const onKey = (e: KeyboardEvent) => {
+      e.stopPropagation()   // capture phase: keeps it from the app's own shortcuts
+      const onButton = card.contains(document.activeElement) && document.activeElement instanceof HTMLButtonElement
       if (e.key === 'Escape') {
         e.preventDefault()
         finish(spec.cancelValue)
-      } else if (e.key === 'Enter' && primaryBtn) {
+      } else if (e.key === 'Enter' && primaryBtn && !onButton) {
         e.preventDefault()
         finish(primaryBtn.value)
       }
@@ -114,7 +132,8 @@ function openDialog(spec: DialogSpec): Promise<{ button: string; text: string }>
     // and keyboard users land somewhere useful.
     requestAnimationFrame(() => {
       if (input) { input.focus(); input.select() }
-      else (actions.querySelector('.primary') as HTMLButtonElement | null)?.focus()
+      else (card.querySelector<HTMLButtonElement>('button.primary')
+        ?? card.querySelector<HTMLButtonElement>('button:enabled'))?.focus()
     })
   })
 }
@@ -161,4 +180,30 @@ export function showPrompt(
     ],
     cancelValue: 'cancel',
   }).then(r => (r.button === 'ok' ? r.text : null))
+}
+
+export interface Choice<T extends string> {
+  value: T
+  label: string
+  primary?: boolean
+  danger?: boolean
+  disabled?: boolean
+  /** Adds an explanation, and lists the choice full-width. */
+  detail?: string
+}
+
+/** Pick one of several options. Resolves null when cancelled. */
+export function showChoice<T extends string>(
+  message: string, choices: Choice<T>[], opts: { title?: string } = {},
+): Promise<T | null> {
+  return openDialog({
+    title: opts.title,
+    message,
+    buttons: [{ label: 'Cancel', value: '' }, ...choices],
+    cancelValue: '',
+  }).then(r => (r.button === '' ? null : r.button as T))
+}
+
+export function isDialogOpen(): boolean {
+  return document.querySelector('.dialog-overlay') !== null
 }

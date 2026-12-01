@@ -796,6 +796,10 @@ button.secondary { border-style: dashed; }
 .inspector .row-controls button { flex: 1; }
 button.danger { color: #c00; border-color: #f5b5b5; }
 button.danger:hover { background: #fff0f0; }
+/* A destructive main button (e.g. Delete in a confirm dialog) — without this
+   it gets .primary's blue background under .danger's red text. */
+button.primary.danger { background: #c62828; border-color: #c62828; color: #fff; }
+button.primary.danger:hover { background: #a91f1f; }
 
 /* Save/export buttons */
 #save-btn, #export-png-btn, #share-link-btn, .file-label {
@@ -1102,6 +1106,18 @@ kbd {
   line-height: 1.5;
   color: var(--text);
   white-space: normal;
+}
+/* Full-width options, each with a line explaining it (showChoice). */
+.dialog-choices { display: flex; flex-direction: column; gap: 8px; }
+.dialog-choices button { width: 100%; padding: 9px 12px; text-align: left; font-weight: 600; }
+.dialog-choice-detail {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  opacity: 0.8;
+  overflow-wrap: anywhere;
 }
 .dialog-input {
   width: 100%;
